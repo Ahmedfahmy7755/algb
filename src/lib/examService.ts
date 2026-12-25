@@ -418,11 +418,17 @@ export async function finishExamForPlayer(
 
 export function timestampToMillis(value: unknown): number | null {
   if (!value) return null;
-  if (typeof value === 'object' && value !== null && 'toMillis' in value) {
-    const fn = (value as { toMillis?: () => number }).toMillis;
-    if (typeof fn === 'function') return fn();
-  }
   if (typeof value === 'number') return value;
+  if (value instanceof Date) return value.getTime();
+  if (typeof value === 'object' && value !== null) {
+    const obj = value as { toMillis?: () => number; seconds?: number; nanoseconds?: number };
+    if (typeof obj.toMillis === 'function') {
+      return obj.toMillis();
+    }
+    if (typeof obj.seconds === 'number') {
+      return obj.seconds * 1000 + Math.floor((obj.nanoseconds ?? 0) / 1e6);
+    }
+  }
   return null;
 }
 
