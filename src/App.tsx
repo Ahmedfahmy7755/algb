@@ -1,0 +1,382 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { collection, doc, limit, onSnapshot, query } from 'firebase/firestore';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import { ExamScreen } from './components/ExamScreen';
+import { LeaderboardScreen } from './components/LeaderboardScreen';
+import { LobbyScreen } from './components/LobbyScreen';
+import { QUESTIONS } from './data/questions';
+import {
+  createExamRoom,
+  finishExamForPlayer,
+  joinExamRoom,
+  normalizeRoomCode,
+  sanitizeDisplayName,
+  skipCurrentQuestion,
+  submitQuestionAnswer,
+  updatePlayerIndex,
+} from './lib/examService';
+import { db, getOrCreatePlayerId, handleFirestoreError } from './lib/firebase';
+import {
+  ExamRoom,
+  OperationType,
+  PlayerAnswer,
+  PlayerProfile,
+  TOTAL_QUESTIONS,
+} from './types/exam';
+
+const PLAYER_NAME_KEY = 'combinatorics_player_name';
+
+function readUrlRoomCode(): string {
+  const params = new URLSearchParams(window.location.search);
+  return normalizeRoomCode(params.get('room') ?? '');
+}
+
+function setUrlRoomCode(code: string | null) {
+  const url = new URL(window.location.href);
+  if (code) {
+    url.searchParams.set('room', code);
+  } else {
+    url.searchParams.delete('room');
+  }
+  window.history.replaceState({}, '', url.toString());
+}
+
+function AppContent() {
+  const [playerId] = useState<string>(() => getOrCreatePlayerId());
+  const [savedName, setSavedName] = useState<string>(() => {
+    try {
+      return sanitizeDisplayName(window.localStorage.getItem(PLAYER_NAME_KEY) ?? '');
+    } catch {
+      return '';
+    }
+  });
+
+  const [initialRoomCode] = useState<string>(() => readUrlRoomCode());
+  const [activeRoomId, setActiveRoomId] = useState<string | null>(() => {
+    try {
+      return readUrlRoomCode() || window.localStorage.getItem('combinatorics_room_id') || null;
+    } catch {
+      return readUrlRoomCode() || null;
+    }
+  });
+
+  const [room, setRoom] = useState<ExamRoom | null>(null);
+  const [players, setPlayers] = useState<PlayerProfile[]>([]);
+  const [answerDocs, setAnswerDocs] = useState<PlayerAnswer[]>([]);
+  const [currentIndex, setCurrentIndex] = useState(0);
+  const [hasInitializedIndex, setHasInitializedIndex] = useState(false);
+  const [viewingLeaderboardEarly, setViewingLeaderboardEarly] = useState(false);
+
+  const [actionBusy, setActionBusy] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  const persistName = useCallback((raw: string) => {
+    const clean = sanitizeDisplayName(raw);
+    setSavedName(clean);
+    try {
+      window.localStorage.setItem(PLAYER_NAME_KEY, clean);
+    } catch {
+      // Ignore storage errors
+    }
+  }, []);
+
+  const persistRoomId = useCallback((code: string | null) => {
+    setActiveRoomId(code);
+    setUrlRoomCode(code);
+    try {
+      if (code) window.localStorage.setItem('combinatorics_room_id', code);
+      else window.localStorage.removeItem('combinatorics_room_id');
+    } catch {
+      // Ignore storage errors in restricted environments
+    }
+  }, []);
+
+  // Subscribe to active room document
+  useEffect(() => {
+    if (!activeRoomId) {
+      setRoom(null);
+      setPlayers([]);
+      setAnswerDocs([]);
+      return;
+    }
+
+    const roomPath = `rooms/${activeRoomId}`;
+    const unsubscribe = onSnapshot(
+      doc(db, 'rooms', activeRoomId),
+      (snapshot) => {
+        if (!snapshot.exists()) {
+          setRoom(null);
+          setPlayers([]);
+          setAnswerDocs([]);
+          return;
+        }
+        const data = snapshot.data() as ExamRoom;
+        setRoom(data);
+        setErrorMessage(null);
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.GET, roomPath);
+      },
+    );
+
+    return unsubscribe;
+  }, [activeRoomId]);
+
+  const isMember = Boolean(room && room.participantUids.includes(playerId));
+
+  // Subscribe to room players once confirmed member
+  useEffect(() => {
+    if (!activeRoomId || !isMember) {
+      setPlayers([]);
+      return;
+    }
+
+    const path = `rooms/${activeRoomId}/players`;
+    const playersQuery = query(collection(db, 'rooms', activeRoomId, 'players'), limit(2));
+    const unsubscribe = onSnapshot(
+      playersQuery,
+      (snapshot) => {
+        const list = snapshot.docs.map((d) => d.data() as PlayerProfile);
+        setPlayers(list);
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.LIST, path);
+      },
+    );
+
+    return unsubscribe;
+  }, [activeRoomId, isMember]);
+
+  // Subscribe to room answers once confirmed member
+  useEffect(() => {
+    if (!activeRoomId || !isMember) {
+      setAnswerDocs([]);
+      return;
+    }
+
+    const path = `rooms/${activeRoomId}/answers`;
+    const answersQuery = query(collection(db, 'rooms', activeRoomId, 'answers'), limit(400));
+    const unsubscribe = onSnapshot(
+      answersQuery,
+      (snapshot) => {
+        const list = snapshot.docs.map((d) => d.data() as PlayerAnswer);
+        setAnswerDocs(list);
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.LIST, path);
+      },
+    );
+
+    return unsubscribe;
+  }, [activeRoomId, isMember]);
+
+  // Restore saved currentIndex once on rejoin
+  useEffect(() => {
+    if (hasInitializedIndex) return;
+    const me = players.find((p) => p.uid === playerId);
+    if (me) {
+      setCurrentIndex(Math.max(0, Math.min(TOTAL_QUESTIONS - 1, me.currentIndex)));
+      setHasInitializedIndex(true);
+    }
+  }, [players, playerId, hasInitializedIndex]);
+
+  const { myAnswers, opponentAnswers, allAnswers } = useMemo(() => {
+    const mine: Record<number, PlayerAnswer> = {};
+    const opp: Record<number, PlayerAnswer> = {};
+    const byPlayer: Record<string, Record<number, PlayerAnswer>> = {};
+
+    for (const ans of answerDocs) {
+      if (!byPlayer[ans.playerUid]) byPlayer[ans.playerUid] = {};
+      byPlayer[ans.playerUid][ans.questionIndex] = ans;
+      if (ans.playerUid === playerId) {
+        mine[ans.questionIndex] = ans;
+      } else {
+        opp[ans.questionIndex] = ans;
+      }
+    }
+
+    return { myAnswers: mine, opponentAnswers: opp, allAnswers: byPlayer };
+  }, [answerDocs, playerId]);
+
+  const handleCreateRoom = async (name: string) => {
+    setErrorMessage(null);
+    setActionBusy(true);
+    try {
+      persistName(name);
+      const roomId = await createExamRoom(playerId, name);
+      setHasInitializedIndex(false);
+      setViewingLeaderboardEarly(false);
+      setCurrentIndex(0);
+      persistRoomId(roomId);
+    } catch (error) {
+      setErrorMessage(error instanceof Error ? error.message : 'Could not create room.');
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const handleJoinRoom = async (code: string, name: string) => {
+    setErrorMessage(null);
+    setActionBusy(true);
+    try {
+      persistName(name);
+      const roomId = await joinExamRoom(playerId, code, name);
+      setHasInitializedIndex(false);
+      setViewingLeaderboardEarly(false);
+      persistRoomId(roomId);
+    } catch (error) {
+      setErrorMessage(error instanceof Error ? error.message : 'Could not join room.');
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const handleLeaveRoom = () => {
+    persistRoomId(null);
+    setRoom(null);
+    setPlayers([]);
+    setAnswerDocs([]);
+    setHasInitializedIndex(false);
+    setViewingLeaderboardEarly(false);
+    setCurrentIndex(0);
+    setErrorMessage(null);
+  };
+
+  const handleSelectOption = useCallback(
+    async (qIndex: number, optionIndex: number) => {
+      if (!activeRoomId || !room || room.status !== 'active') return;
+      const question = QUESTIONS[qIndex];
+      const existing = myAnswers[qIndex];
+      if (existing?.status === 'answered') return;
+
+      setSubmitting(true);
+      try {
+        await submitQuestionAnswer({
+          playerId,
+          roomId: activeRoomId,
+          questionIndex: qIndex,
+          questionId: question.id,
+          selectedOption: optionIndex,
+          isCorrect: optionIndex === question.correctIndex,
+          existingAnswer: existing,
+          myAnswers,
+        });
+      } finally {
+        setSubmitting(false);
+      }
+    },
+    [activeRoomId, myAnswers, playerId, room],
+  );
+
+  const handleSkipQuestion = useCallback(
+    async (qIndex: number) => {
+      if (!activeRoomId || !room || room.status !== 'active') return;
+      const question = QUESTIONS[qIndex];
+      const existing = myAnswers[qIndex];
+      const nextIndex = Math.min(TOTAL_QUESTIONS - 1, qIndex + 1);
+
+      setSubmitting(true);
+      setCurrentIndex(nextIndex);
+      try {
+        await skipCurrentQuestion({
+          playerId,
+          roomId: activeRoomId,
+          questionIndex: qIndex,
+          questionId: question.id,
+          nextIndex,
+          existingAnswer: existing,
+          myAnswers,
+        });
+      } finally {
+        setSubmitting(false);
+      }
+    },
+    [activeRoomId, myAnswers, playerId, room],
+  );
+
+  const handleNavigate = useCallback(
+    (nextIndex: number) => {
+      const safeNext = Math.max(0, Math.min(TOTAL_QUESTIONS - 1, nextIndex));
+      setCurrentIndex(safeNext);
+      if (activeRoomId && room?.status === 'active') {
+        const me = players.find((p) => p.uid === playerId);
+        if (me && !me.finished) {
+          void updatePlayerIndex(playerId, activeRoomId, safeNext, myAnswers);
+        }
+      }
+    },
+    [activeRoomId, myAnswers, playerId, players, room?.status],
+  );
+
+  const handleFinishExam = async (endForBoth: boolean) => {
+    if (!activeRoomId || !room) return;
+    const me = players.find((p) => p.uid === playerId);
+    setSubmitting(true);
+    try {
+      await finishExamForPlayer(playerId, activeRoomId, endForBoth, room.status, Boolean(me?.finished));
+      setViewingLeaderboardEarly(true);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  if (!room || !isMember || room.status === 'waiting') {
+    return (
+      <LobbyScreen
+        initialName={savedName}
+        initialRoomCode={initialRoomCode || (activeRoomId && !isMember ? activeRoomId : '')}
+        onCreateRoom={handleCreateRoom}
+        onJoinRoom={handleJoinRoom}
+        waitingRoom={room && isMember && room.status === 'waiting' ? room : null}
+        waitingPlayers={players}
+        onLeaveRoom={handleLeaveRoom}
+        errorMessage={errorMessage}
+        actionBusy={actionBusy}
+      />
+    );
+  }
+
+  const me = players.find((p) => p.uid === playerId);
+  const bothFinished = players.length >= 2 && players.every((p) => p.finished);
+  const showLeaderboard =
+    room.status === 'finished' || bothFinished || viewingLeaderboardEarly || Boolean(me?.finished);
+
+  if (showLeaderboard) {
+    return (
+      <LeaderboardScreen
+        room={room}
+        currentUserUid={playerId}
+        players={players}
+        allAnswers={allAnswers}
+        onStartNewExam={handleLeaveRoom}
+        canResumeExam={room.status === 'active' && !me?.finished}
+        onResumeExam={() => setViewingLeaderboardEarly(false)}
+      />
+    );
+  }
+
+  return (
+    <ExamScreen
+      room={room}
+      currentUserUid={playerId}
+      players={players}
+      myAnswers={myAnswers}
+      opponentAnswers={opponentAnswers}
+      currentIndex={currentIndex}
+      submitting={submitting}
+      onSelectOption={handleSelectOption}
+      onSkipQuestion={handleSkipQuestion}
+      onNavigate={handleNavigate}
+      onFinishExam={handleFinishExam}
+    />
+  );
+}
+
+export default function App() {
+  return (
+    <ErrorBoundary>
+      <AppContent />
+    </ErrorBoundary>
+  );
+}

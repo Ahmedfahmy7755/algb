@@ -1,0 +1,325 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net: default deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---- Global Hardened Primitives ----
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidRoomCode(id) {
+      return id is string && id.size() == 6 && id.matches('^[A-Z0-9]{6}$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function roomPath(roomId) {
+      return /databases/$(database)/documents/rooms/$(roomId);
+    }
+
+    // ---- Entity Validation Blueprints ----
+    function isValidRoom(data, roomId) {
+      return data.keys().hasAll([
+        'roomId',
+        'hostUid',
+        'guestUid',
+        'participantUids',
+        'status',
+        'totalQuestions',
+        'createdAt',
+        'startedAt',
+        'finishedAt',
+        'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'roomId',
+        'hostUid',
+        'guestUid',
+        'participantUids',
+        'status',
+        'totalQuestions',
+        'createdAt',
+        'startedAt',
+        'finishedAt',
+        'updatedAt'
+      ])
+      && data.roomId == roomId
+      && isValidRoomCode(data.roomId)
+      && isValidId(data.hostUid)
+      && (data.guestUid == null || isValidId(data.guestUid))
+      && data.participantUids is list
+      && data.participantUids.size() >= 1
+      && data.participantUids.size() <= 2
+      && data.participantUids[0] == data.hostUid
+      && (data.guestUid == null
+        ? data.participantUids.size() == 1
+        : (data.participantUids.size() == 2 && data.participantUids[1] == data.guestUid && data.guestUid != data.hostUid))
+      && data.status in ['waiting', 'active', 'finished']
+      && data.totalQuestions is int
+      && data.totalQuestions == 196
+      && data.createdAt is timestamp
+      && (data.startedAt == null || data.startedAt is timestamp)
+      && (data.finishedAt == null || data.finishedAt is timestamp)
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidPlayer(data, playerUid) {
+      return data.keys().hasAll([
+        'uid',
+        'name',
+        'role',
+        'currentIndex',
+        'answeredCount',
+        'correctCount',
+        'wrongCount',
+        'skippedCount',
+        'finished',
+        'finishedAt',
+        'joinedAt',
+        'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'uid',
+        'name',
+        'role',
+        'currentIndex',
+        'answeredCount',
+        'correctCount',
+        'wrongCount',
+        'skippedCount',
+        'finished',
+        'finishedAt',
+        'joinedAt',
+        'updatedAt'
+      ])
+      && data.uid == playerUid
+      && isValidId(data.uid)
+      && data.name is string
+      && data.name.size() >= 1
+      && data.name.size() <= 40
+      && data.role in ['host', 'guest']
+      && data.currentIndex is int
+      && data.currentIndex >= 0
+      && data.currentIndex <= 195
+      && data.answeredCount is int
+      && data.answeredCount >= 0
+      && data.answeredCount <= 196
+      && data.correctCount is int
+      && data.correctCount >= 0
+      && data.correctCount <= 196
+      && data.wrongCount is int
+      && data.wrongCount >= 0
+      && data.wrongCount <= 196
+      && data.skippedCount is int
+      && data.skippedCount >= 0
+      && data.skippedCount <= 196
+      && data.correctCount + data.wrongCount == data.answeredCount
+      && data.answeredCount + data.skippedCount <= 196
+      && data.finished is bool
+      && (data.finishedAt == null || data.finishedAt is timestamp)
+      && data.joinedAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidAnswer(data, answerId) {
+      return data.keys().hasAll([
+        'playerUid',
+        'questionIndex',
+        'questionId',
+        'status',
+        'selectedOption',
+        'isCorrect',
+        'answeredAt'
+      ])
+      && data.keys().hasOnly([
+        'playerUid',
+        'questionIndex',
+        'questionId',
+        'status',
+        'selectedOption',
+        'isCorrect',
+        'answeredAt'
+      ])
+      && isValidId(data.playerUid)
+      && data.questionIndex is int
+      && data.questionIndex >= 0
+      && data.questionIndex <= 195
+      && data.questionId is string
+      && data.questionId.size() >= 1
+      && data.questionId.size() <= 40
+      && data.questionId.matches('^[a-zA-Z0-9_\\-]+$')
+      && answerId == data.playerUid + '_' + string(data.questionIndex)
+      && data.status in ['answered', 'skipped']
+      && (data.status == 'skipped'
+        ? (data.selectedOption == null && data.isCorrect == null)
+        : (data.selectedOption is int && data.selectedOption >= 0 && data.selectedOption <= 3 && data.isCorrect is bool))
+      && data.answeredAt is timestamp;
+    }
+
+    // ---- /rooms/{roomId} (Name-only access scoped strictly by 6-char room code) ----
+    match /rooms/{roomId} {
+      // Allow direct lookup by exact 6-char room code; block listing/scraping all rooms.
+      allow get: if isValidRoomCode(roomId);
+      allow list: if false;
+
+      allow create: if isValidRoomCode(roomId)
+        && isValidRoom(incoming(), roomId)
+        && incoming().guestUid == null
+        && incoming().status == 'waiting'
+        && incoming().startedAt == null
+        && incoming().finishedAt == null
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && existsAfter(/databases/$(database)/documents/rooms/$(roomId)/players/$(incoming().hostUid));
+
+      allow update: if isValidRoomCode(roomId)
+        && isValidRoom(incoming(), roomId)
+        && existing().status != 'finished'
+        && incoming().roomId == existing().roomId
+        && incoming().hostUid == existing().hostUid
+        && incoming().totalQuestions == existing().totalQuestions
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action: Player 2 joins a waiting room and starts the shared stopwatch
+          (
+            existing().status == 'waiting'
+            && existing().guestUid == null
+            && incoming().guestUid != null
+            && incoming().guestUid != existing().hostUid
+            && incoming().status == 'active'
+            && incoming().startedAt == request.time
+            && incoming().finishedAt == null
+            && incoming().diff(existing()).affectedKeys().hasOnly(['guestUid', 'participantUids', 'status', 'startedAt', 'updatedAt'])
+            && existsAfter(/databases/$(database)/documents/rooms/$(roomId)/players/$(incoming().guestUid))
+          )
+          ||
+          // Action: Finish active exam
+          (
+            existing().status == 'active'
+            && incoming().guestUid == existing().guestUid
+            && incoming().participantUids == existing().participantUids
+            && incoming().startedAt == existing().startedAt
+            && incoming().status == 'finished'
+            && incoming().finishedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'finishedAt', 'updatedAt'])
+          )
+        );
+
+      allow delete: if false;
+
+      // ---- /rooms/{roomId}/players/{playerUid} ----
+      match /players/{playerUid} {
+        allow get: if isValidRoomCode(roomId) && isValidId(playerUid) && exists(roomPath(roomId));
+        allow list: if isValidRoomCode(roomId) && exists(roomPath(roomId));
+
+        allow create: if isValidRoomCode(roomId)
+          && isValidId(playerUid)
+          && isValidPlayer(incoming(), playerUid)
+          && incoming().currentIndex == 0
+          && incoming().answeredCount == 0
+          && incoming().correctCount == 0
+          && incoming().wrongCount == 0
+          && incoming().skippedCount == 0
+          && incoming().finished == false
+          && incoming().finishedAt == null
+          && incoming().joinedAt == request.time
+          && incoming().updatedAt == request.time
+          && existsAfter(roomPath(roomId))
+          && (
+            (incoming().role == 'host' && getAfter(roomPath(roomId)).data.hostUid == playerUid)
+            ||
+            (incoming().role == 'guest' && getAfter(roomPath(roomId)).data.guestUid == playerUid)
+          );
+
+        allow update: if isValidRoomCode(roomId)
+          && isValidId(playerUid)
+          && isValidPlayer(incoming(), playerUid)
+          && exists(roomPath(roomId))
+          && incoming().uid == existing().uid
+          && incoming().role == existing().role
+          && incoming().name == existing().name
+          && incoming().joinedAt == existing().joinedAt
+          && incoming().updatedAt == request.time
+          && (
+            // Action: Update live exam progress/counts while not finished
+            (
+              existing().finished == false
+              && incoming().finished == false
+              && incoming().finishedAt == null
+              && incoming().answeredCount >= existing().answeredCount
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'currentIndex',
+                'answeredCount',
+                'correctCount',
+                'wrongCount',
+                'skippedCount',
+                'updatedAt'
+              ])
+            )
+            ||
+            // Action: Mark player finished
+            (
+              existing().finished == false
+              && incoming().finished == true
+              && incoming().finishedAt == request.time
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'finished',
+                'finishedAt',
+                'updatedAt'
+              ])
+            )
+          );
+
+        allow delete: if false;
+      }
+
+      // ---- /rooms/{roomId}/answers/{answerId} ----
+      match /answers/{answerId} {
+        allow get: if isValidRoomCode(roomId) && isValidId(answerId) && exists(roomPath(roomId));
+        allow list: if isValidRoomCode(roomId) && exists(roomPath(roomId));
+
+        allow create: if isValidRoomCode(roomId)
+          && isValidId(answerId)
+          && isValidAnswer(incoming(), answerId)
+          && incoming().answeredAt == request.time
+          && exists(roomPath(roomId))
+          && get(roomPath(roomId)).data.status == 'active'
+          && incoming().playerUid in get(roomPath(roomId)).data.participantUids
+          && existsAfter(/databases/$(database)/documents/rooms/$(roomId)/players/$(incoming().playerUid));
+
+        allow update: if isValidRoomCode(roomId)
+          && isValidId(answerId)
+          && isValidAnswer(incoming(), answerId)
+          && exists(roomPath(roomId))
+          && get(roomPath(roomId)).data.status == 'active'
+          && existing().playerUid == incoming().playerUid
+          && incoming().playerUid in get(roomPath(roomId)).data.participantUids
+          && incoming().questionIndex == existing().questionIndex
+          && incoming().questionId == existing().questionId
+          && incoming().answeredAt == request.time
+          && existing().status == 'skipped'
+          && incoming().status == 'answered'
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'status',
+            'selectedOption',
+            'isCorrect',
+            'answeredAt'
+          ])
+          && existsAfter(/databases/$(database)/documents/rooms/$(roomId)/players/$(incoming().playerUid));
+
+        allow delete: if false;
+      }
+    }
+  }
+}

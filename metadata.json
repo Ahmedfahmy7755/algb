@@ -1,0 +1,6 @@
+{
+  "name": "Combinatorics Duel",
+  "description": "Real-time two-player math exam covering counting principle, permutations, combinations, and binomial theorem.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

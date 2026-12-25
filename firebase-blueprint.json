@@ -1,0 +1,221 @@
+{
+  "entities": {
+    "ExamRoom": {
+      "title": "ExamRoom",
+      "description": "Shared two-player math exam session keyed by a 6-character uppercase room code.",
+      "type": "object",
+      "properties": {
+        "roomId": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 6,
+          "pattern": "^[A-Z0-9]{6}$",
+          "description": "Six-character uppercase alphanumeric room code."
+        },
+        "hostUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the room creator."
+        },
+        "guestUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the second player once joined, or null while waiting."
+        },
+        "participantUids": {
+          "type": "array",
+          "description": "Bounded list of 1 or 2 participant UIDs for efficient membership verification."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["waiting", "active", "finished"],
+          "description": "Lifecycle state of the shared exam room."
+        },
+        "totalQuestions": {
+          "type": "integer",
+          "description": "Total number of questions in the exam (196)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the room was created."
+        },
+        "startedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when both players joined and the stopwatch started."
+        },
+        "finishedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the exam room finished."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last room status change."
+        }
+      },
+      "required": [
+        "roomId",
+        "hostUid",
+        "participantUids",
+        "status",
+        "totalQuestions",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PlayerProfile": {
+      "title": "PlayerProfile",
+      "description": "Per-player live exam profile and aggregate score counters without any PII.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the player."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "description": "Display name signed by the player before entering the exam."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["host", "guest"],
+          "description": "Slot assigned to the player in the room."
+        },
+        "currentIndex": {
+          "type": "integer",
+          "description": "Current question index (0..195)."
+        },
+        "answeredCount": {
+          "type": "integer",
+          "description": "Total number of questions answered by the player."
+        },
+        "correctCount": {
+          "type": "integer",
+          "description": "Total number of correct answers."
+        },
+        "wrongCount": {
+          "type": "integer",
+          "description": "Total number of wrong answers."
+        },
+        "skippedCount": {
+          "type": "integer",
+          "description": "Total number of currently skipped questions."
+        },
+        "finished": {
+          "type": "boolean",
+          "description": "Whether the player has submitted and finished their exam."
+        },
+        "finishedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the player finished."
+        },
+        "joinedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the player joined."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last profile update."
+        }
+      },
+      "required": [
+        "uid",
+        "name",
+        "role",
+        "currentIndex",
+        "answeredCount",
+        "correctCount",
+        "wrongCount",
+        "skippedCount",
+        "finished",
+        "joinedAt",
+        "updatedAt"
+      ]
+    },
+    "PlayerAnswer": {
+      "title": "PlayerAnswer",
+      "description": "Single question response or skip marker submitted by one player.",
+      "type": "object",
+      "properties": {
+        "playerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the player who submitted this answer."
+        },
+        "questionIndex": {
+          "type": "integer",
+          "description": "Zero-based index of the question (0..195)."
+        },
+        "questionId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Stable identifier of the question."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["answered", "skipped"],
+          "description": "Whether the question was answered or skipped."
+        },
+        "selectedOption": {
+          "type": "integer",
+          "description": "Selected option index (0..3 for MCQ, 0..1 for True/False) or null when skipped."
+        },
+        "isCorrect": {
+          "type": "boolean",
+          "description": "Correction result when answered, or null when skipped."
+        },
+        "answeredAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of submission or skip."
+        }
+      },
+      "required": [
+        "playerUid",
+        "questionIndex",
+        "questionId",
+        "status",
+        "answeredAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/rooms/{roomId}": {
+      "schema": {
+        "$ref": "#/entities/ExamRoom"
+      },
+      "description": "Active two-player exam rooms with shared stopwatch timestamps."
+    },
+    "/rooms/{roomId}/players/{playerUid}": {
+      "schema": {
+        "$ref": "#/entities/PlayerProfile"
+      },
+      "description": "Real-time progress and score profiles for the two players in a room."
+    },
+    "/rooms/{roomId}/answers/{answerId}": {
+      "schema": {
+        "$ref": "#/entities/PlayerAnswer"
+      },
+      "description": "Per-player answer and skip records synced in real time to both participants."
+    }
+  }
+}
