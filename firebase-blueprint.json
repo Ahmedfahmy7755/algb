@@ -2,7 +2,7 @@
   "entities": {
     "ExamRoom": {
       "title": "ExamRoom",
-      "description": "Shared two-player math exam session keyed by a 6-character uppercase room code.",
+      "description": "Shared two-player nuclear chemistry exam session keyed by a 6-character uppercase room code.",
       "type": "object",
       "properties": {
         "roomId": {
@@ -17,18 +17,18 @@
           "minLength": 1,
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$",
-          "description": "Firebase Auth UID of the room creator."
+          "description": "Local player ID of the room creator."
         },
         "guestUid": {
           "type": "string",
           "minLength": 1,
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$",
-          "description": "Firebase Auth UID of the second player once joined, or null while waiting."
+          "description": "Local player ID of the second player once joined, or null while waiting."
         },
         "participantUids": {
           "type": "array",
-          "description": "Bounded list of 1 or 2 participant UIDs for efficient membership verification."
+          "description": "Bounded list of 1 or 2 participant player IDs."
         },
         "status": {
           "type": "string",
@@ -37,7 +37,7 @@
         },
         "totalQuestions": {
           "type": "integer",
-          "description": "Total number of questions in the exam (196)."
+          "description": "Total number of questions in the exam (100)."
         },
         "createdAt": {
           "type": "string",
@@ -80,7 +80,7 @@
           "minLength": 1,
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$",
-          "description": "Firebase Auth UID of the player."
+          "description": "Local player ID of the player."
         },
         "name": {
           "type": "string",
@@ -95,7 +95,7 @@
         },
         "currentIndex": {
           "type": "integer",
-          "description": "Current question index (0..195)."
+          "description": "Current question index (0..99)."
         },
         "answeredCount": {
           "type": "integer",
@@ -157,11 +157,11 @@
           "minLength": 1,
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$",
-          "description": "UID of the player who submitted this answer."
+          "description": "Player ID of the player who submitted this answer."
         },
         "questionIndex": {
           "type": "integer",
-          "description": "Zero-based index of the question (0..195)."
+          "description": "Zero-based index of the question (0..99)."
         },
         "questionId": {
           "type": "string",
@@ -196,6 +196,61 @@
         "status",
         "answeredAt"
       ]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Real-time message or quick reaction between the two players in an exam room.",
+      "type": "object",
+      "properties": {
+        "messageId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Unique identifier for the chat message."
+        },
+        "senderUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Player ID of the sender."
+        },
+        "senderName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "description": "Display name of the sender."
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300,
+          "description": "Chat message body."
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["chat", "reaction", "question_ping"],
+          "description": "Message category for styling."
+        },
+        "refQuestionIndex": {
+          "type": "integer",
+          "description": "Optional zero-based question index linked in the message."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the message was sent."
+        }
+      },
+      "required": [
+        "messageId",
+        "senderUid",
+        "senderName",
+        "text",
+        "kind",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -216,6 +271,12 @@
         "$ref": "#/entities/PlayerAnswer"
       },
       "description": "Per-player answer and skip records synced in real time to both participants."
+    },
+    "/rooms/{roomId}/messages/{messageId}": {
+      "schema": {
+        "$ref": "#/entities/ChatMessage"
+      },
+      "description": "Real-time chat messages and question pings between the two players."
     }
   }
 }

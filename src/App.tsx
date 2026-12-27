@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { collection, doc, limit, onSnapshot, query } from 'firebase/firestore';
+import { collection, doc, limit, onSnapshot, orderBy, query } from 'firebase/firestore';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { ExamScreen } from './components/ExamScreen';
 import { LeaderboardScreen } from './components/LeaderboardScreen';
@@ -11,20 +11,24 @@ import {
   joinExamRoom,
   normalizeRoomCode,
   sanitizeDisplayName,
+  sendChatMessage,
   skipCurrentQuestion,
   submitQuestionAnswer,
   updatePlayerIndex,
 } from './lib/examService';
 import { db, getOrCreatePlayerId, handleFirestoreError } from './lib/firebase';
 import {
+  ChatMessage,
   ExamRoom,
+  MessageKind,
   OperationType,
   PlayerAnswer,
   PlayerProfile,
   TOTAL_QUESTIONS,
 } from './types/exam';
 
-const PLAYER_NAME_KEY = 'combinatorics_player_name';
+const PLAYER_NAME_KEY = 'nuclear_chem_player_name';
+const ROOM_ID_KEY = 'nuclear_chem_room_id';
 
 function readUrlRoomCode(): string {
   const params = new URLSearchParams(window.location.search);
@@ -54,7 +58,7 @@ function AppContent() {
   const [initialRoomCode] = useState<string>(() => readUrlRoomCode());
   const [activeRoomId, setActiveRoomId] = useState<string | null>(() => {
     try {
-      return readUrlRoomCode() || window.localStorage.getItem('combinatorics_room_id') || null;
+      return readUrlRoomCode() || window.localStorage.getItem(ROOM_ID_KEY) || null;
     } catch {
       return readUrlRoomCode() || null;
     }
@@ -63,6 +67,7 @@ function AppContent() {
   const [room, setRoom] = useState<ExamRoom | null>(null);
   const [players, setPlayers] = useState<PlayerProfile[]>([]);
   const [answerDocs, setAnswerDocs] = useState<PlayerAnswer[]>([]);
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [currentIndex, setCurrentIndex] = useState(0);
   const [hasInitializedIndex, setHasInitializedIndex] = useState(false);
   const [viewingLeaderboardEarly, setViewingLeaderboardEarly] = useState(false);
@@ -85,10 +90,10 @@ function AppContent() {
     setActiveRoomId(code);
     setUrlRoomCode(code);
     try {
-      if (code) window.localStorage.setItem('combinatorics_room_id', code);
-      else window.localStorage.removeItem('combinatorics_room_id');
+      if (code) window.localStorage.setItem(ROOM_ID_KEY, code);
+      else window.localStorage.removeItem(ROOM_ID_KEY);
     } catch {
-      // Ignore storage errors in restricted environments
+      // Ignore storage errors
     }
   }, []);
 
@@ -125,7 +130,7 @@ function AppContent() {
 
   const isMember = Boolean(room && room.participantUids.includes(playerId));
 
-  // Subscribe to room players once confirmed member
+  // Subscribe to room players
   useEffect(() => {
     if (!activeRoomId || !isMember) {
       setPlayers([]);
@@ -137,8 +142,7 @@ function AppContent() {
     const unsubscribe = onSnapshot(
       playersQuery,
       (snapshot) => {
-        const list = snapshot.docs.map((d) => d.data() as PlayerProfile);
-        setPlayers(list);
+        setPlayers(snapshot.docs.map((d) => d.data() as PlayerProfile));
       },
       (error) => {
         handleFirestoreError(error, OperationType.LIST, path);
@@ -148,7 +152,7 @@ function AppContent() {
     return unsubscribe;
   }, [activeRoomId, isMember]);
 
-  // Subscribe to room answers once confirmed member
+  // Subscribe to room answers
   useEffect(() => {
     if (!activeRoomId || !isMember) {
       setAnswerDocs([]);
@@ -156,12 +160,37 @@ function AppContent() {
     }
 
     const path = `rooms/${activeRoomId}/answers`;
-    const answersQuery = query(collection(db, 'rooms', activeRoomId, 'answers'), limit(400));
+    const answersQuery = query(collection(db, 'rooms', activeRoomId, 'answers'), limit(250));
     const unsubscribe = onSnapshot(
       answersQuery,
       (snapshot) => {
-        const list = snapshot.docs.map((d) => d.data() as PlayerAnswer);
-        setAnswerDocs(list);
+        setAnswerDocs(snapshot.docs.map((d) => d.data() as PlayerAnswer));
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.LIST, path);
+      },
+    );
+
+    return unsubscribe;
+  }, [activeRoomId, isMember]);
+
+  // Subscribe to real-time chat messages
+  useEffect(() => {
+    if (!activeRoomId || !isMember) {
+      setMessages([]);
+      return;
+    }
+
+    const path = `rooms/${activeRoomId}/messages`;
+    const messagesQuery = query(
+      collection(db, 'rooms', activeRoomId, 'messages'),
+      orderBy('createdAt', 'asc'),
+      limit(150),
+    );
+    const unsubscribe = onSnapshot(
+      messagesQuery,
+      (snapshot) => {
+        setMessages(snapshot.docs.map((d) => d.data() as ChatMessage));
       },
       (error) => {
         handleFirestoreError(error, OperationType.LIST, path);
@@ -187,6 +216,7 @@ function AppContent() {
     const byPlayer: Record<string, Record<number, PlayerAnswer>> = {};
 
     for (const ans of answerDocs) {
+      if (ans.questionIndex >= TOTAL_QUESTIONS) continue;
       if (!byPlayer[ans.playerUid]) byPlayer[ans.playerUid] = {};
       byPlayer[ans.playerUid][ans.questionIndex] = ans;
       if (ans.playerUid === playerId) {
@@ -237,11 +267,28 @@ function AppContent() {
     setRoom(null);
     setPlayers([]);
     setAnswerDocs([]);
+    setMessages([]);
     setHasInitializedIndex(false);
     setViewingLeaderboardEarly(false);
     setCurrentIndex(0);
     setErrorMessage(null);
   };
+
+  const handleSendMessage = useCallback(
+    async (text: string, kind: MessageKind = 'chat', refQuestionIndex: number | null = null) => {
+      if (!activeRoomId) return;
+      const me = players.find((p) => p.uid === playerId);
+      await sendChatMessage({
+        roomId: activeRoomId,
+        senderUid: playerId,
+        senderName: me?.name ?? (savedName || 'Player'),
+        text,
+        kind,
+        refQuestionIndex,
+      });
+    },
+    [activeRoomId, playerId, players, savedName],
+  );
 
   const handleSelectOption = useCallback(
     async (qIndex: number, optionIndex: number) => {
@@ -349,6 +396,8 @@ function AppContent() {
         currentUserUid={playerId}
         players={players}
         allAnswers={allAnswers}
+        messages={messages}
+        onSendMessage={handleSendMessage}
         onStartNewExam={handleLeaveRoom}
         canResumeExam={room.status === 'active' && !me?.finished}
         onResumeExam={() => setViewingLeaderboardEarly(false)}
@@ -363,10 +412,12 @@ function AppContent() {
       players={players}
       myAnswers={myAnswers}
       opponentAnswers={opponentAnswers}
+      messages={messages}
       currentIndex={currentIndex}
       submitting={submitting}
       onSelectOption={handleSelectOption}
       onSkipQuestion={handleSkipQuestion}
+      onSendMessage={handleSendMessage}
       onNavigate={handleNavigate}
       onFinishExam={handleFinishExam}
     />

@@ -2,11 +2,14 @@ import {
   doc,
   getDoc,
   serverTimestamp,
+  setDoc,
   updateDoc,
   writeBatch,
 } from 'firebase/firestore';
 import {
+  CHAT_MESSAGE_MAX_LENGTH,
   ExamRoom,
+  MessageKind,
   OperationType,
   PLAYER_NAME_MAX_LENGTH,
   PLAYER_NAME_MIN_LENGTH,
@@ -443,4 +446,109 @@ export function formatStopwatch(elapsedMs: number): string {
     return `${String(hours).padStart(2, '0')}:${mm}:${ss}`;
   }
   return `${mm}:${ss}`;
+}
+
+export function formatMessageTime(value: unknown): string {
+  const ms = timestampToMillis(value);
+  if (!ms) return 'Now';
+  return new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+}
+
+function generateMessageId(): string {
+  const bytes = new Uint8Array(8);
+  crypto.getRandomValues(bytes);
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  return `m_${Date.now()}_${hex}`;
+}
+
+export async function sendChatMessage(input: {
+  roomId: string;
+  senderUid: string;
+  senderName: string;
+  text: string;
+  kind?: MessageKind;
+  refQuestionIndex?: number | null;
+}): Promise<void> {
+  const cleanText = input.text.trim().slice(0, CHAT_MESSAGE_MAX_LENGTH);
+  const cleanName = sanitizeDisplayName(input.senderName) || 'Player';
+  if (!cleanText) return;
+
+  const messageId = generateMessageId();
+  const refQuestionIndex =
+    typeof input.refQuestionIndex === 'number' &&
+    input.refQuestionIndex >= 0 &&
+    input.refQuestionIndex < TOTAL_QUESTIONS
+      ? input.refQuestionIndex
+      : null;
+
+  try {
+    await setDoc(doc(db, 'rooms', input.roomId, 'messages', messageId), {
+      messageId,
+      senderUid: input.senderUid,
+      senderName: cleanName,
+      text: cleanText,
+      kind: input.kind ?? 'chat',
+      refQuestionIndex,
+      createdAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `rooms/${input.roomId}/messages/${messageId}`);
+  }
+}
+
+export function computeStreaks(answers: Record<number, PlayerAnswer>): {
+  current: number;
+  best: number;
+} {
+  const ordered = Object.values(answers)
+    .filter((a) => a.status === 'answered')
+    .sort((a, b) => {
+      const ta = timestampToMillis(a.answeredAt) ?? 0;
+      const tb = timestampToMillis(b.answeredAt) ?? 0;
+      return ta - tb || a.questionIndex - b.questionIndex;
+    });
+
+  let best = 0;
+  let running = 0;
+  for (const ans of ordered) {
+    if (ans.isCorrect) {
+      running++;
+      if (running > best) best = running;
+    } else {
+      running = 0;
+    }
+  }
+  return { current: running, best };
+}
+
+export function computeHeadToHead(
+  myAnswers: Record<number, PlayerAnswer>,
+  oppAnswers: Record<number, PlayerAnswer>,
+) {
+  let sharedAnswered = 0;
+  let bothCorrect = 0;
+  let onlyMeCorrect = 0;
+  let onlyOppCorrect = 0;
+  let bothWrong = 0;
+
+  for (let i = 0; i < TOTAL_QUESTIONS; i++) {
+    const a = myAnswers[i];
+    const b = oppAnswers[i];
+    if (a?.status === 'answered' && b?.status === 'answered') {
+      sharedAnswered++;
+      if (a.isCorrect && b.isCorrect) bothCorrect++;
+      else if (a.isCorrect && !b.isCorrect) onlyMeCorrect++;
+      else if (!a.isCorrect && b.isCorrect) onlyOppCorrect++;
+      else bothWrong++;
+    }
+  }
+
+  return { sharedAnswered, bothCorrect, onlyMeCorrect, onlyOppCorrect, bothWrong };
+}
+
+export function getInitials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return '?';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
 }

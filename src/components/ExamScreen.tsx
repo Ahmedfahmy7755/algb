@@ -1,18 +1,28 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
+  Check,
   CheckCircle2,
+  Copy,
   Flag,
+  Grid3X3,
+  MessageSquare,
   SkipForward,
-  Users,
   XCircle,
 } from 'lucide-react';
 import { MCQ_COUNT, QUESTIONS, TF_COUNT } from '../data/questions';
-import { computeScoreMetrics } from '../lib/examService';
-import { ExamRoom, PlayerAnswer, PlayerProfile, TOTAL_QUESTIONS } from '../types/exam';
+import { computeScoreMetrics, getInitials } from '../lib/examService';
+import {
+  ChatMessage,
+  ExamRoom,
+  MessageKind,
+  PlayerAnswer,
+  PlayerProfile,
+  TOTAL_QUESTIONS,
+} from '../types/exam';
 import { MathText } from './MathText';
-import { PlayerSideRail } from './PlayerSideRail';
+import { PlayerSideRail, RailTab } from './PlayerSideRail';
 import { Stopwatch } from './Stopwatch';
 
 interface ExamScreenProps {
@@ -21,10 +31,12 @@ interface ExamScreenProps {
   players: PlayerProfile[];
   myAnswers: Record<number, PlayerAnswer>;
   opponentAnswers: Record<number, PlayerAnswer>;
+  messages: ChatMessage[];
   currentIndex: number;
   submitting: boolean;
   onSelectOption: (questionIndex: number, optionIndex: number) => Promise<void>;
   onSkipQuestion: (questionIndex: number) => Promise<void>;
+  onSendMessage: (text: string, kind?: MessageKind, refQuestionIndex?: number | null) => Promise<void>;
   onNavigate: (nextIndex: number) => void;
   onFinishExam: (endForBoth: boolean) => Promise<void>;
 }
@@ -37,15 +49,69 @@ export function ExamScreen({
   players,
   myAnswers,
   opponentAnswers,
+  messages,
   currentIndex,
   submitting,
   onSelectOption,
   onSkipQuestion,
+  onSendMessage,
   onNavigate,
   onFinishExam,
 }: ExamScreenProps) {
-  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [desktopTab, setDesktopTab] = useState<RailTab>('progress');
+  const [mobileSheet, setMobileSheet] = useState<RailTab | null>(null);
   const [showFinishModal, setShowFinishModal] = useState(false);
+  const [copiedCode, setCopiedCode] = useState(false);
+  const [lastSeenMsgCount, setLastSeenMsgCount] = useState(messages.length);
+  const [toastMsg, setToastMsg] = useState<ChatMessage | null>(null);
+  const prevMsgLengthRef = useRef(messages.length);
+
+  const isChatOpen =
+    (typeof window !== 'undefined' && window.innerWidth >= 1024 && desktopTab === 'chat') ||
+    mobileSheet === 'chat';
+
+  useEffect(() => {
+    if (messages.length > prevMsgLengthRef.current) {
+      const latest = messages[messages.length - 1];
+      if (isChatOpen) {
+        setLastSeenMsgCount(messages.length);
+      } else if (latest && latest.senderUid !== currentUserUid) {
+        setToastMsg(latest);
+        const timer = window.setTimeout(() => setToastMsg(null), 3800);
+        prevMsgLengthRef.current = messages.length;
+        return () => window.clearTimeout(timer);
+      }
+    }
+    prevMsgLengthRef.current = messages.length;
+  }, [messages, currentUserUid, isChatOpen]);
+
+  const unreadCount = Math.max(0, messages.length - lastSeenMsgCount);
+
+  const openChat = () => {
+    setToastMsg(null);
+    setLastSeenMsgCount(messages.length);
+    if (window.innerWidth >= 1024) {
+      setDesktopTab('chat');
+    } else {
+      setMobileSheet('chat');
+    }
+  };
+
+  const handleDesktopTabChange = (tab: RailTab) => {
+    setDesktopTab(tab);
+    if (tab === 'chat') {
+      setLastSeenMsgCount(messages.length);
+      setToastMsg(null);
+    }
+  };
+
+  const handleMobileTabChange = (tab: RailTab) => {
+    setMobileSheet(tab);
+    if (tab === 'chat') {
+      setLastSeenMsgCount(messages.length);
+      setToastMsg(null);
+    }
+  };
 
   const question = QUESTIONS[currentIndex];
   const myAnswer = myAnswers[currentIndex];
@@ -58,10 +124,9 @@ export function ExamScreen({
   const myMetrics = computeScoreMetrics(me);
   const oppMetrics = computeScoreMetrics(opponent);
 
-  // Desktop keyboard shortcuts
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (showFinishModal || drawerOpen) return;
+      if (showFinishModal || mobileSheet) return;
       const target = e.target as HTMLElement | null;
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
 
@@ -88,8 +153,8 @@ export function ExamScreen({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [
     currentIndex,
-    drawerOpen,
     isAnswered,
+    mobileSheet,
     onNavigate,
     onSelectOption,
     onSkipQuestion,
@@ -98,282 +163,282 @@ export function ExamScreen({
     submitting,
   ]);
 
+  const handleCopyRoomCode = async () => {
+    try {
+      await navigator.clipboard.writeText(room.roomId);
+      setCopiedCode(true);
+      window.setTimeout(() => setCopiedCode(false), 1600);
+    } catch {
+      // Ignore clipboard errors
+    }
+  };
+
   const formatOptionLabel = (optionIndex: number) =>
-    question.type === 'mcq'
-      ? `${OPTION_LETTERS[optionIndex]}`
-      : question.options[optionIndex];
+    question.type === 'mcq' ? OPTION_LETTERS[optionIndex] : question.options[optionIndex];
 
   const sectionLabel =
     question.type === 'mcq'
-      ? `MCQ ${currentIndex + 1} of ${MCQ_COUNT}`
-      : `True/False ${currentIndex - MCQ_COUNT + 1} of ${TF_COUNT}`;
+      ? `MCQ ${currentIndex + 1} / ${MCQ_COUNT}`
+      : `True/False ${currentIndex - MCQ_COUNT + 1} / ${TF_COUNT}`;
+
+  const overallProgressPct = Math.round(((currentIndex + 1) / TOTAL_QUESTIONS) * 100);
 
   return (
-    <div className="min-h-dvh bg-slate-50 flex flex-col">
-      {/* Compact Sticky Top Bar (56px <= 15% mobile height) */}
-      <header className="sticky top-0 z-30 h-14 bg-white/95 backdrop-blur-md border-b border-slate-200 px-3 sm:px-6 flex items-center justify-between gap-3">
-        <div className="flex items-center gap-3 min-w-0">
-          <span className="text-base font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0">
-            Combinatorics Duel
-          </span>
-          <span className="hidden sm:inline text-xs font-mono text-slate-500 whitespace-nowrap shrink-0">
-            {room.roomId}
-          </span>
-        </div>
+    <div className="min-h-dvh flex flex-col">
+      {/* Calm, Minimal Sticky Header */}
+      <header className="sticky top-0 z-30 h-12 win-mica border-b border-neutral-200 px-3 sm:px-6 flex items-center justify-between gap-2 pt-safe">
+        <button
+          type="button"
+          onClick={handleCopyRoomCode}
+          className="win-control min-h-[32px] px-2.5 inline-flex items-center gap-1.5 border border-neutral-300 bg-white hover:border-black text-xs font-mono font-medium text-black whitespace-nowrap shrink-0 cursor-pointer"
+          title="Copy room code"
+        >
+          {copiedCode ? (
+            <Check className="h-3.5 w-3.5" strokeWidth={2} />
+          ) : (
+            <Copy className="h-3 w-3 text-neutral-500" strokeWidth={1.75} />
+          )}
+          {room.roomId}
+        </button>
 
         <Stopwatch startedAt={room.startedAt} finishedAt={room.finishedAt} />
 
-        <div className="flex items-center gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={() => setDrawerOpen(true)}
-            className="lg:hidden min-h-[40px] px-3 inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 text-xs font-semibold text-slate-800 hover:bg-slate-100 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <Users className="h-4 w-4 text-blue-700" />
-            <span className="font-mono tabular-nums">{myMetrics.markLabel}</span>
-            {opponent && (
-              <span className="text-slate-400 font-mono tabular-nums">
-                / {oppMetrics.markLabel}
-              </span>
-            )}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setShowFinishModal(true)}
-            className="hidden lg:inline-flex min-h-[38px] px-3.5 items-center gap-1.5 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-900 hover:bg-slate-100 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <Flag className="h-3.5 w-3.5" />
-            Finish
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={() => setShowFinishModal(true)}
+          className="win-control min-h-[32px] px-2.5 inline-flex items-center gap-1.5 border border-neutral-300 bg-white text-xs font-medium text-black hover:border-black whitespace-nowrap shrink-0 cursor-pointer"
+          aria-label="Finish exam"
+        >
+          <Flag className="h-3.5 w-3.5" strokeWidth={1.75} />
+          <span className="hidden sm:inline">Finish</span>
+        </button>
       </header>
 
-      {/* Main Two-Zone Workspace */}
-      <main className="flex-1 w-full max-w-7xl mx-auto px-3 sm:px-6 py-4 sm:py-6 lg:py-8 pb-24 lg:pb-8 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* Question Stage */}
+      {/* Quiet Mobile Score Strip */}
+      <button
+        type="button"
+        onClick={() => handleMobileTabChange('progress')}
+        className="lg:hidden w-full bg-white border-b border-neutral-200 px-4 py-2 flex items-center justify-between gap-3 text-xs cursor-pointer"
+      >
+        <span className="truncate text-black font-medium">
+          {me?.name ?? 'You'}{' '}
+          <span className="font-mono tabular-nums font-semibold">{myMetrics.markLabel}</span>
+        </span>
+        <span className="truncate text-neutral-600">
+          {opponent ? (
+            <>
+              {opponent.name}{' '}
+              <span className="font-mono tabular-nums text-black font-medium">
+                {oppMetrics.markLabel}
+              </span>
+              <span className="font-mono tabular-nums text-neutral-400">
+                {' '}· Q{opponent.currentIndex + 1}
+              </span>
+            </>
+          ) : (
+            'Waiting for partner'
+          )}
+        </span>
+      </button>
+
+      {/* Main Focused Workspace */}
+      <main className="flex-1 w-full max-w-6xl mx-auto px-3 sm:px-6 py-4 sm:py-6 pb-24 lg:pb-10 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         <section className="lg:col-span-8 min-w-0">
-          {/* Thin Section Progress Indicator */}
-          <div className="mb-3 flex items-center justify-between gap-2 text-xs text-slate-500">
-            <div className="flex items-center gap-1.5 min-w-0 truncate">
-              <span className="font-medium text-slate-700 whitespace-nowrap">{sectionLabel}</span>
-              <span aria-hidden="true">·</span>
-              <span className="whitespace-nowrap">{question.setLabel}</span>
-              <span aria-hidden="true">·</span>
-              <span className="whitespace-nowrap">{question.sourceNumber}</span>
-            </div>
-            <span className="font-mono tabular-nums whitespace-nowrap shrink-0">
-              {currentIndex + 1}/{TOTAL_QUESTIONS}
+          {/* Minimal Counter Line */}
+          <div className="mb-2 px-0.5 flex items-center justify-between text-xs text-neutral-500">
+            <span className="font-medium text-black">{sectionLabel}</span>
+            <span className="font-mono tabular-nums">
+              {currentIndex + 1} / {TOTAL_QUESTIONS}
             </span>
           </div>
 
-          {/* Primary Question Card */}
-          <article className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-7 shadow-sm">
-            {/* Section transition cue at boundary */}
-            {currentIndex === MCQ_COUNT && (
-              <p className="mb-3 text-xs font-medium text-blue-700">
-                All {MCQ_COUNT} MCQs complete — now starting True / False
-              </p>
-            )}
-
-            {isSkipped && (
-              <div className="mb-3 inline-flex items-center gap-1.5 text-xs font-medium text-amber-700">
-                <SkipForward className="h-3.5 w-3.5" />
-                Skipped — answer now or skip again
-              </div>
-            )}
-
-            <h1 className="text-lg sm:text-xl font-medium text-slate-900 leading-[1.65]">
-              <MathText text={question.prompt} />
-            </h1>
-
-            {/* Options */}
-            <div
-              className={`mt-6 ${
-                question.type === 'tf'
-                  ? 'grid grid-cols-2 gap-3'
-                  : 'flex flex-col gap-3'
-              }`}
-            >
-              {question.options.map((option, optIdx) => {
-                const isSelected = myAnswer?.status === 'answered' && myAnswer.selectedOption === optIdx;
-                const isCorrectOption = optIdx === question.correctIndex;
-                const oppPickedThis =
-                  isAnswered &&
-                  opponentAnswer?.status === 'answered' &&
-                  opponentAnswer.selectedOption === optIdx;
-
-                let stateClass =
-                  'bg-white border-slate-200 text-slate-900 hover:border-blue-400 hover:bg-blue-50/40';
-                if (isAnswered) {
-                  if (isCorrectOption) {
-                    stateClass = 'bg-emerald-50 border-emerald-400 text-emerald-950';
-                  } else if (isSelected && !isCorrectOption) {
-                    stateClass = 'bg-rose-50 border-rose-400 text-rose-950';
-                  } else {
-                    stateClass = 'bg-slate-50 border-slate-200 text-slate-500';
-                  }
-                }
-
-                return (
-                  <button
-                    key={optIdx}
-                    type="button"
-                    disabled={isAnswered || submitting}
-                    onClick={() => void onSelectOption(currentIndex, optIdx)}
-                    className={`w-full min-h-[56px] px-4 py-3.5 rounded-xl border text-left transition-colors duration-150 flex items-center justify-between gap-3 ${
-                      isAnswered ? 'cursor-default' : 'cursor-pointer active:scale-[0.99]'
-                    } ${stateClass}`}
-                  >
-                    <div className="flex items-center gap-3 min-w-0">
-                      {question.type === 'mcq' && (
-                        <span
-                          className={`h-8 w-8 rounded-lg flex items-center justify-center font-mono text-xs font-semibold shrink-0 ${
-                            isAnswered && isCorrectOption
-                              ? 'bg-emerald-600 text-white'
-                              : isAnswered && isSelected
-                                ? 'bg-rose-600 text-white'
-                                : 'bg-slate-100 text-slate-700'
-                          }`}
-                        >
-                          {OPTION_LETTERS[optIdx]}
-                        </span>
-                      )}
-                      <span className="text-base font-medium leading-snug break-words">
-                        <MathText text={option} />
-                      </span>
-                    </div>
-
-                    <div className="flex items-center gap-2 shrink-0">
-                      {oppPickedThis && opponent && (
-                        <span className="text-xs font-medium text-slate-700 truncate max-w-[90px]">
-                          {opponent.name.split(' ')[0]}
-                        </span>
-                      )}
-                      {isAnswered && isCorrectOption && (
-                        <CheckCircle2 className="h-5 w-5 text-emerald-600 shrink-0" />
-                      )}
-                      {isAnswered && isSelected && !isCorrectOption && (
-                        <XCircle className="h-5 w-5 text-rose-600 shrink-0" />
-                      )}
-                    </div>
-                  </button>
-                );
-              })}
+          {/* Quiet Question Card */}
+          <article
+            key={question.id}
+            className="win-surface overflow-hidden animate-soft-reveal"
+          >
+            <div className="h-[2px] w-full bg-neutral-200">
+              <div
+                className="h-full bg-black transition-all duration-300"
+                style={{ width: `${overallProgressPct}%` }}
+              />
             </div>
 
-            {/* Instant Correction + Explanation */}
-            {isAnswered && (
-              <div className="mt-6 pt-5 border-t border-slate-200">
-                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm font-semibold">
-                  {myAnswer.isCorrect ? (
-                    <span className="inline-flex items-center gap-1.5 text-emerald-700">
-                      <CheckCircle2 className="h-4 w-4" />
-                      Correct
-                    </span>
-                  ) : (
-                    <span className="inline-flex items-center gap-1.5 text-rose-700">
-                      <XCircle className="h-4 w-4" />
-                      Incorrect
-                    </span>
-                  )}
-                  <span aria-hidden="true" className="text-slate-300">·</span>
-                  <span className="text-slate-700 font-medium">
-                    Answer: <MathText text={question.options[question.correctIndex]} />
-                  </span>
-                </div>
-
-                <p className="mt-2.5 text-sm text-slate-700 leading-relaxed">
-                  <MathText text={question.explanation} />
+            <div className="p-5 sm:p-8">
+              {currentIndex === MCQ_COUNT && (
+                <p className="mb-3 text-xs font-medium text-neutral-600">
+                  Part 2 · True / False
                 </p>
+              )}
 
-                {/* Live Both-Players Result Row */}
-                <div className="mt-4 pt-4 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                  <div className="flex items-center justify-between gap-2 bg-slate-50 rounded-xl px-3.5 py-2.5">
-                    <span className="font-semibold text-slate-900 truncate">
-                      {me?.name ?? 'You'}
-                    </span>
-                    <span
-                      className={`inline-flex items-center gap-1 font-medium whitespace-nowrap ${
-                        myAnswer.isCorrect ? 'text-emerald-700' : 'text-rose-700'
-                      }`}
+              {isSkipped && (
+                <p className="mb-3 inline-flex items-center gap-1.5 text-xs text-neutral-600">
+                  <SkipForward className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  Skipped earlier
+                </p>
+              )}
+
+              <h1 className="text-[17px] sm:text-xl font-medium text-black leading-[1.65] text-balance">
+                <MathText text={question.prompt} />
+              </h1>
+
+              {/* Clean Tactile Options */}
+              <div
+                className={`mt-6 ${
+                  question.type === 'tf'
+                    ? 'grid grid-cols-2 gap-3'
+                    : 'flex flex-col gap-2.5'
+                }`}
+              >
+                {question.options.map((option, optIdx) => {
+                  const isSelected =
+                    myAnswer?.status === 'answered' && myAnswer.selectedOption === optIdx;
+                  const isCorrectOption = optIdx === question.correctIndex;
+                  const oppPickedThis =
+                    isAnswered &&
+                    opponentAnswer?.status === 'answered' &&
+                    opponentAnswer.selectedOption === optIdx;
+
+                  let stateClass =
+                    'bg-white border-neutral-300 text-black hover:border-black';
+                  if (isAnswered) {
+                    if (isCorrectOption) {
+                      stateClass = 'bg-neutral-50 border-black border-[1.5px] text-black font-medium';
+                    } else if (isSelected && !isCorrectOption) {
+                      stateClass = 'win-hatch border-neutral-600 border-dashed text-black';
+                    } else {
+                      stateClass = 'bg-white border-neutral-200 text-neutral-400';
+                    }
+                  }
+
+                  return (
+                    <button
+                      key={optIdx}
+                      type="button"
+                      disabled={isAnswered || submitting}
+                      onClick={() => void onSelectOption(currentIndex, optIdx)}
+                      className={`win-control w-full min-h-[54px] px-4 py-3 border text-left flex items-center justify-between gap-3 ${
+                        isAnswered
+                          ? 'cursor-default'
+                          : 'cursor-pointer active:scale-[0.99]'
+                      } ${stateClass}`}
                     >
-                      {myAnswer.isCorrect ? (
-                        <CheckCircle2 className="h-3.5 w-3.5" />
-                      ) : (
-                        <XCircle className="h-3.5 w-3.5" />
-                      )}
-                      {myAnswer.selectedOption !== null
-                        ? formatOptionLabel(myAnswer.selectedOption)
-                        : '—'}{' '}
-                      ({myAnswer.isCorrect ? 'Right' : 'Wrong'})
-                    </span>
-                  </div>
-
-                  <div className="flex items-center justify-between gap-2 bg-slate-50 rounded-xl px-3.5 py-2.5">
-                    <span className="font-semibold text-slate-900 truncate">
-                      {opponent?.name ?? 'Opponent'}
-                    </span>
-                    {opponentAnswer?.status === 'answered' ? (
-                      <span
-                        className={`inline-flex items-center gap-1 font-medium whitespace-nowrap ${
-                          opponentAnswer.isCorrect ? 'text-emerald-700' : 'text-rose-700'
-                        }`}
-                      >
-                        {opponentAnswer.isCorrect ? (
-                          <CheckCircle2 className="h-3.5 w-3.5" />
-                        ) : (
-                          <XCircle className="h-3.5 w-3.5" />
+                      <div className="flex items-center gap-3 min-w-0">
+                        {question.type === 'mcq' && (
+                          <span
+                            className={`h-7 w-7 rounded-[4px] border flex items-center justify-center font-mono text-xs font-semibold shrink-0 ${
+                              isAnswered && isCorrectOption
+                                ? 'bg-black border-black text-white'
+                                : isAnswered && isSelected
+                                  ? 'bg-white border-black text-black'
+                                  : 'bg-neutral-50 border-neutral-300 text-neutral-700'
+                            }`}
+                          >
+                            {OPTION_LETTERS[optIdx]}
+                          </span>
                         )}
-                        {opponentAnswer.selectedOption !== null
-                          ? formatOptionLabel(opponentAnswer.selectedOption)
-                          : '—'}{' '}
-                        ({opponentAnswer.isCorrect ? 'Right' : 'Wrong'})
-                      </span>
-                    ) : opponentAnswer?.status === 'skipped' ? (
-                      <span className="inline-flex items-center gap-1 font-medium text-amber-700 whitespace-nowrap">
-                        <SkipForward className="h-3.5 w-3.5" />
-                        Skipped
-                      </span>
-                    ) : (
-                      <span className="text-slate-500 whitespace-nowrap">Not answered yet</span>
-                    )}
-                  </div>
-                </div>
-              </div>
-            )}
+                        <span
+                          className={`text-[15px] leading-snug break-words ${
+                            question.type === 'tf' ? 'w-full text-center font-semibold' : ''
+                          }`}
+                        >
+                          <MathText text={option} />
+                        </span>
+                      </div>
 
-            {/* Quiet opponent status while current user hasn't answered */}
-            {!isAnswered && opponent && opponentAnswer && (
-              <div className="mt-5 pt-4 border-t border-slate-100 text-xs text-slate-500">
-                {opponentAnswer.status === 'answered'
-                  ? `${opponent.name} has already answered this question — submit your answer to see both corrections.`
-                  : `${opponent.name} skipped this question.`}
+                      {(oppPickedThis || (isAnswered && (isCorrectOption || isSelected))) && (
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {oppPickedThis && opponent && (
+                            <span
+                              className="h-5 px-1.5 rounded-[4px] border border-black bg-white text-black text-[10px] font-mono font-semibold flex items-center justify-center"
+                              title={`${opponent.name} chose this`}
+                            >
+                              {getInitials(opponent.name)}
+                            </span>
+                          )}
+                          {isAnswered && isCorrectOption && (
+                            <CheckCircle2 className="h-4.5 w-4.5 text-black shrink-0" strokeWidth={2} />
+                          )}
+                          {isAnswered && isSelected && !isCorrectOption && (
+                            <XCircle className="h-4.5 w-4.5 text-black shrink-0" strokeWidth={2} />
+                          )}
+                        </div>
+                      )}
+                    </button>
+                  );
+                })}
               </div>
-            )}
+
+              {/* Simple, Quiet Correction */}
+              {isAnswered && (
+                <div className="mt-6 pt-5 border-t border-neutral-200 animate-soft-reveal space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+                    <span className="inline-flex items-center gap-1.5 font-semibold text-black">
+                      {myAnswer.isCorrect ? (
+                        <CheckCircle2 className="h-4 w-4" strokeWidth={2.25} />
+                      ) : (
+                        <XCircle className="h-4 w-4" strokeWidth={2.25} />
+                      )}
+                      {myAnswer.isCorrect ? 'Correct' : 'Incorrect'}
+                    </span>
+
+                    <span className="text-xs text-neutral-600">
+                      {opponent?.name ?? 'Partner'}:{' '}
+                      {opponentAnswer?.status === 'answered' ? (
+                        <span className="font-medium text-black">
+                          {opponentAnswer.selectedOption !== null
+                            ? formatOptionLabel(opponentAnswer.selectedOption)
+                            : '—'}{' '}
+                          ({opponentAnswer.isCorrect ? 'Right' : 'Wrong'})
+                        </span>
+                      ) : opponentAnswer?.status === 'skipped' ? (
+                        'Skipped'
+                      ) : (
+                        'Pending'
+                      )}
+                    </span>
+                  </div>
+
+                  <p className="text-sm text-neutral-700 leading-relaxed">
+                    <MathText text={question.explanation} />
+                  </p>
+                </div>
+              )}
+
+              {/* Subtle Hint Only When Partner Already Acted */}
+              {!isAnswered &&
+                opponent &&
+                (opponentAnswer?.status === 'answered' || opponentAnswer?.status === 'skipped') && (
+                  <p className="mt-5 pt-4 border-t border-neutral-100 text-xs text-neutral-500">
+                    {opponentAnswer.status === 'answered'
+                      ? `${opponent.name} answered — pick to reveal both.`
+                      : `${opponent.name} skipped this question.`}
+                  </p>
+                )}
+            </div>
           </article>
 
-          {/* Desktop Action Bar */}
-          <div className="hidden lg:flex mt-5 items-center justify-between gap-3">
+          {/* Clean Desktop Navigation */}
+          <div className="hidden lg:flex mt-4 items-center justify-between gap-3">
             <button
               type="button"
               disabled={currentIndex === 0}
               onClick={() => onNavigate(currentIndex - 1)}
-              className="min-h-[46px] px-4 inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white text-sm font-medium text-slate-800 hover:bg-slate-100 disabled:opacity-40 transition-colors cursor-pointer"
+              className="win-control min-h-[42px] px-4 inline-flex items-center gap-2 border border-neutral-300 bg-white text-sm font-medium text-black hover:border-black disabled:opacity-35 cursor-pointer"
             >
-              <ArrowLeft className="h-4 w-4" />
+              <ArrowLeft className="h-4 w-4" strokeWidth={1.75} />
               Previous
             </button>
 
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-2.5">
               {!isAnswered && (
                 <button
                   type="button"
                   disabled={submitting}
                   onClick={() => void onSkipQuestion(currentIndex)}
-                  className="min-h-[46px] px-4 inline-flex items-center gap-2 rounded-xl border border-amber-300 bg-amber-50 text-sm font-medium text-amber-900 hover:bg-amber-100 disabled:opacity-50 transition-colors cursor-pointer"
+                  className="win-control min-h-[42px] px-4 inline-flex items-center gap-2 border border-neutral-300 bg-white text-sm font-medium text-black hover:border-black disabled:opacity-45 cursor-pointer"
                 >
-                  <SkipForward className="h-4 w-4" />
+                  <SkipForward className="h-4 w-4" strokeWidth={1.75} />
                   Skip
                 </button>
               )}
@@ -382,56 +447,72 @@ export function ExamScreen({
                 <button
                   type="button"
                   onClick={() => onNavigate(currentIndex + 1)}
-                  className="min-h-[46px] px-5 inline-flex items-center gap-2 rounded-xl bg-blue-700 text-white text-sm font-semibold hover:bg-blue-800 transition-colors cursor-pointer"
+                  className="win-control min-h-[42px] px-5 inline-flex items-center gap-2 bg-black text-white text-sm font-semibold hover:bg-neutral-800 cursor-pointer"
                 >
-                  Next question
-                  <ArrowRight className="h-4 w-4" />
+                  Next
+                  <ArrowRight className="h-4 w-4" strokeWidth={1.75} />
                 </button>
               ) : (
                 <button
                   type="button"
                   onClick={() => setShowFinishModal(true)}
-                  className="min-h-[46px] px-5 inline-flex items-center gap-2 rounded-xl bg-slate-900 text-white text-sm font-semibold hover:bg-slate-800 transition-colors cursor-pointer"
+                  className="win-control min-h-[42px] px-5 inline-flex items-center gap-2 bg-black text-white text-sm font-semibold hover:bg-neutral-800 cursor-pointer"
                 >
-                  <Flag className="h-4 w-4" />
-                  Finish exam
+                  <Flag className="h-4 w-4" strokeWidth={1.75} />
+                  Finish
                 </button>
               )}
             </div>
           </div>
-
-          <p className="hidden lg:block mt-3 text-xs text-slate-400">
-            Keyboard: 1–4 for MCQ · T/F for True/False · S to skip · Arrow keys to navigate
-          </p>
         </section>
 
-        {/* Desktop Side Rail */}
-        <div className="hidden lg:block lg:col-span-4 lg:sticky lg:top-20">
+        {/* Quiet Desktop Side Pane */}
+        <div className="hidden lg:block lg:col-span-4 lg:sticky lg:top-[68px]">
           <PlayerSideRail
             currentUserUid={currentUserUid}
             players={players}
             myAnswers={myAnswers}
             opponentAnswers={opponentAnswers}
             currentIndex={currentIndex}
+            messages={messages}
+            unreadCount={unreadCount}
+            activeTab={desktopTab}
+            onTabChange={handleDesktopTabChange}
+            onSendMessage={onSendMessage}
             onJumpToQuestion={onNavigate}
             onRequestFinish={() => setShowFinishModal(true)}
           />
         </div>
       </main>
 
-      {/* Mobile Bottom Thumb Action Bar (compact, 64px) */}
+      {/* Subtle Incoming Message Toast */}
+      {toastMsg && (
+        <button
+          type="button"
+          onClick={openChat}
+          className="fixed bottom-20 lg:bottom-6 right-3 sm:right-6 z-40 max-w-[calc(100vw-1.5rem)] sm:max-w-xs win-surface border-black px-3.5 py-2.5 flex items-center gap-2.5 text-left animate-soft-reveal cursor-pointer"
+        >
+          <MessageSquare className="h-4 w-4 text-black shrink-0" strokeWidth={1.75} />
+          <div className="min-w-0">
+            <p className="text-[11px] font-semibold text-black truncate">{toastMsg.senderName}</p>
+            <p className="text-xs text-neutral-600 truncate">{toastMsg.text}</p>
+          </div>
+        </button>
+      )}
+
+      {/* Mobile Thumb-Zone Command Bar */}
       <nav
-        aria-label="Question navigation"
-        className="lg:hidden fixed bottom-0 left-0 right-0 z-30 h-16 bg-white/95 backdrop-blur-md border-t border-slate-200 px-3 flex items-center gap-2"
+        aria-label="Exam actions"
+        className="lg:hidden fixed bottom-0 left-0 right-0 z-30 win-mica border-t border-neutral-300 px-3 pt-2 pb-safe flex items-center gap-2"
       >
         <button
           type="button"
           disabled={currentIndex === 0}
           onClick={() => onNavigate(currentIndex - 1)}
-          className="min-h-[46px] min-w-[46px] flex items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-800 disabled:opacity-40 cursor-pointer"
+          className="win-control min-h-[46px] min-w-[46px] flex items-center justify-center border border-neutral-300 bg-white text-black disabled:opacity-35 cursor-pointer shrink-0"
           aria-label="Previous question"
         >
-          <ArrowLeft className="h-5 w-5" />
+          <ArrowLeft className="h-5 w-5" strokeWidth={1.75} />
         </button>
 
         {!isAnswered && (
@@ -439,9 +520,9 @@ export function ExamScreen({
             type="button"
             disabled={submitting}
             onClick={() => void onSkipQuestion(currentIndex)}
-            className="flex-1 min-h-[46px] px-3 inline-flex items-center justify-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 text-sm font-medium text-amber-900 disabled:opacity-50 cursor-pointer"
+            className="win-control min-h-[46px] px-3.5 inline-flex items-center justify-center gap-1 border border-neutral-300 bg-white text-xs font-medium text-black disabled:opacity-45 cursor-pointer shrink-0"
           >
-            <SkipForward className="h-4 w-4" />
+            <SkipForward className="h-4 w-4" strokeWidth={1.75} />
             Skip
           </button>
         )}
@@ -450,80 +531,103 @@ export function ExamScreen({
           <button
             type="button"
             onClick={() => onNavigate(currentIndex + 1)}
-            className="flex-[1.4] min-h-[46px] px-4 inline-flex items-center justify-center gap-1.5 rounded-xl bg-blue-700 text-white text-sm font-semibold active:scale-[0.98] transition-transform cursor-pointer"
+            className="win-control flex-1 min-h-[46px] px-4 inline-flex items-center justify-center gap-1.5 bg-black text-white text-sm font-semibold active:scale-[0.99] cursor-pointer"
           >
             Next
-            <ArrowRight className="h-4 w-4" />
+            <ArrowRight className="h-4 w-4" strokeWidth={1.75} />
           </button>
         ) : (
           <button
             type="button"
             onClick={() => setShowFinishModal(true)}
-            className="flex-[1.4] min-h-[46px] px-4 inline-flex items-center justify-center gap-1.5 rounded-xl bg-slate-900 text-white text-sm font-semibold cursor-pointer"
+            className="win-control flex-1 min-h-[46px] px-4 inline-flex items-center justify-center gap-1.5 bg-black text-white text-sm font-semibold cursor-pointer"
           >
-            <Flag className="h-4 w-4" />
+            <Flag className="h-4 w-4" strokeWidth={1.75} />
             Finish
           </button>
         )}
+
+        <button
+          type="button"
+          onClick={() => handleMobileTabChange('chat')}
+          className="win-control relative min-h-[46px] min-w-[46px] flex items-center justify-center border border-neutral-300 bg-white text-black cursor-pointer shrink-0"
+          aria-label="Open chat"
+        >
+          <MessageSquare className="h-5 w-5" strokeWidth={1.75} />
+          {unreadCount > 0 && (
+            <span className="absolute -top-1 -right-1 min-w-[17px] h-[17px] px-1 rounded-[4px] bg-black text-white font-mono text-[10px] font-semibold flex items-center justify-center">
+              {unreadCount > 9 ? '9+' : unreadCount}
+            </span>
+          )}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => handleMobileTabChange('map')}
+          className="win-control min-h-[46px] min-w-[46px] flex items-center justify-center border border-neutral-300 bg-white text-black cursor-pointer shrink-0"
+          aria-label="Open question map"
+        >
+          <Grid3X3 className="h-5 w-5" strokeWidth={1.75} />
+        </button>
       </nav>
 
-      {/* Mobile Slide-Up Progress Drawer */}
-      {drawerOpen && (
+      {/* Mobile Slide-Up Sheet */}
+      {mobileSheet && (
         <div
-          className="lg:hidden fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-end"
-          onClick={() => setDrawerOpen(false)}
+          className="lg:hidden fixed inset-0 z-50 bg-black/40 backdrop-blur-[2px] flex items-end"
+          onClick={() => setMobileSheet(null)}
         >
           <div
-            className="w-full max-h-[85dvh] rounded-t-3xl bg-white overflow-hidden flex flex-col"
+            className="w-full h-[82dvh] rounded-t-[10px] border-t border-neutral-300 bg-white overflow-hidden flex flex-col animate-sheet-up pb-safe"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="w-10 h-1 bg-slate-300 rounded-full mx-auto my-2.5 shrink-0" />
-            <div className="overflow-y-auto px-3 pb-4 flex-1">
+            <div className="w-10 h-1 bg-neutral-300 rounded-full mx-auto my-2 shrink-0" />
+            <div className="flex-1 min-h-0">
               <PlayerSideRail
                 currentUserUid={currentUserUid}
                 players={players}
                 myAnswers={myAnswers}
                 opponentAnswers={opponentAnswers}
                 currentIndex={currentIndex}
+                messages={messages}
+                unreadCount={unreadCount}
+                activeTab={mobileSheet}
+                onTabChange={handleMobileTabChange}
+                onSendMessage={onSendMessage}
                 onJumpToQuestion={onNavigate}
                 onRequestFinish={() => setShowFinishModal(true)}
                 isMobileDrawer={true}
-                onCloseMobile={() => setDrawerOpen(false)}
+                onCloseMobile={() => setMobileSheet(null)}
               />
             </div>
           </div>
         </div>
       )}
 
-      {/* Finish Exam Confirmation Modal */}
+      {/* Finish Dialog */}
       {showFinishModal && (
         <div
-          className="fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-xs flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-black/40 backdrop-blur-[2px] flex items-center justify-center p-4"
           onClick={() => setShowFinishModal(false)}
         >
           <div
-            className="w-full max-w-md bg-white border border-slate-200 rounded-2xl p-6 shadow-lg"
+            className="w-full max-w-sm win-surface border-neutral-400 p-6 animate-soft-reveal"
             onClick={(e) => e.stopPropagation()}
           >
-            <h2 className="text-lg font-semibold text-slate-900">Finish exam?</h2>
-            <p className="mt-2 text-sm text-slate-600 leading-relaxed">
-              Your final mark will be calculated strictly from the{' '}
-              <span className="font-mono font-semibold text-slate-900">
-                {myMetrics.answered}
-              </span>{' '}
-              questions you answered ({myMetrics.correct} correct · {myMetrics.wrong} wrong ·{' '}
-              {myMetrics.skipped} skipped).
+            <h2 className="text-lg font-semibold text-black">Finish exam?</h2>
+            <p className="mt-2 text-sm text-neutral-600 leading-relaxed">
+              Graded from the <span className="font-mono font-semibold text-black">{myMetrics.answered}</span> questions you answered ({myMetrics.correct} right · {myMetrics.wrong} wrong).
             </p>
-            <div className="mt-6 flex flex-col gap-2.5">
+            <div className="mt-5 flex flex-col gap-2">
               <button
                 type="button"
                 onClick={() => {
                   setShowFinishModal(false);
                   void onFinishExam(true);
                 }}
-                className="w-full min-h-[46px] rounded-xl bg-blue-700 text-white text-sm font-semibold hover:bg-blue-800 transition-colors cursor-pointer"
+                className="win-control w-full min-h-[44px] bg-black text-white text-sm font-semibold hover:bg-neutral-800 cursor-pointer"
               >
-                End exam & show leaderboard for both
+                End for both & view board
               </button>
               <button
                 type="button"
@@ -531,14 +635,14 @@ export function ExamScreen({
                   setShowFinishModal(false);
                   void onFinishExam(false);
                 }}
-                className="w-full min-h-[46px] rounded-xl border border-slate-300 bg-white text-slate-900 text-sm font-medium hover:bg-slate-100 transition-colors cursor-pointer"
+                className="win-control w-full min-h-[44px] border border-black bg-white text-black text-sm font-medium hover:bg-neutral-100 cursor-pointer"
               >
                 Finish only my attempt
               </button>
               <button
                 type="button"
                 onClick={() => setShowFinishModal(false)}
-                className="w-full min-h-[42px] text-sm font-medium text-slate-500 hover:text-slate-800 transition-colors cursor-pointer"
+                className="win-control w-full min-h-[38px] text-xs font-medium text-neutral-600 hover:text-black cursor-pointer"
               >
                 Keep solving
               </button>

@@ -1,7 +1,18 @@
 import { FormEvent, useState } from 'react';
-import { ArrowRight, Check, Copy, Link2, Users } from 'lucide-react';
+import {
+  ArrowRight,
+  Atom,
+  Check,
+  Copy,
+  Link2,
+  LogOut,
+  Share2,
+  UserCheck,
+  Users,
+} from 'lucide-react';
 import { MCQ_COUNT, TF_COUNT } from '../data/questions';
 import {
+  getInitials,
   isValidDisplayName,
   normalizeRoomCode,
   sanitizeDisplayName,
@@ -68,7 +79,22 @@ export function LobbyScreen({
         window.setTimeout(() => setCopiedLink(false), 1800);
       }
     } catch {
-      // Clipboard may be blocked in restricted iframes; ignore quietly
+      // Clipboard may be blocked in restricted iframes
+    }
+  };
+
+  const canNativeShare = typeof navigator !== 'undefined' && typeof navigator.share === 'function';
+
+  const handleNativeShare = async () => {
+    if (!waitingRoom || !canNativeShare) return;
+    try {
+      await navigator.share({
+        title: 'Nuclear Chemistry Duel',
+        text: `Join my Nuclear Chemistry exam! Room code: ${waitingRoom.roomId}`,
+        url: shareUrl,
+      });
+    } catch {
+      // Dismissed
     }
   };
 
@@ -77,82 +103,104 @@ export function LobbyScreen({
     const guest = waitingPlayers.find((p) => p.role === 'guest') ?? null;
 
     return (
-      <div className="min-h-dvh bg-slate-50 flex flex-col">
-        <header className="w-full max-w-5xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
-          <span className="text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0">
-            Combinatorics Duel
-          </span>
+      <div className="min-h-dvh flex flex-col">
+        <header className="w-full h-12 win-mica border-b border-neutral-200 px-4 flex items-center justify-between gap-3 pt-safe">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="h-7 w-7 rounded-[5px] bg-black text-white flex items-center justify-center shrink-0">
+              <Atom className="h-4 w-4" strokeWidth={1.75} />
+            </span>
+            <span className="text-sm font-semibold tracking-tight text-black whitespace-nowrap truncate">
+              Nuclear Chemistry
+            </span>
+          </div>
           <button
             type="button"
             onClick={onLeaveRoom}
-            className="min-h-[40px] px-3 text-sm font-medium text-slate-600 hover:text-slate-900 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="win-control min-h-[32px] px-2.5 inline-flex items-center gap-1.5 border border-neutral-300 bg-white text-xs font-medium text-black hover:border-black whitespace-nowrap shrink-0 cursor-pointer"
           >
-            Leave room
+            <LogOut className="h-3.5 w-3.5" strokeWidth={1.75} />
+            Leave
           </button>
         </header>
 
-        <main className="flex-1 flex items-center justify-center px-4 py-8">
-          <div className="w-full max-w-lg bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 shadow-sm">
-            <p className="text-xs font-medium text-slate-500">
-              Waiting room · Stopwatch starts when Player 2 joins
-            </p>
-            <h1 className="mt-2 text-2xl font-bold tracking-tight text-slate-900 text-balance">
-              Invite your partner
+        <main className="flex-1 flex items-center justify-center px-4 py-6">
+          <div className="w-full max-w-md win-surface p-6 animate-soft-reveal">
+            <h1 className="text-xl font-semibold tracking-tight text-black">
+              Waiting for partner
             </h1>
+            <p className="mt-1 text-sm text-neutral-600">
+              The stopwatch starts as soon as Player 2 joins.
+            </p>
 
-            <div className="mt-6 p-5 rounded-xl bg-slate-50 border border-slate-200 text-center">
-              <p className="text-xs text-slate-500">Room code</p>
-              <p className="mt-1 font-mono tabular-nums text-3xl sm:text-4xl font-semibold tracking-[0.18em] text-slate-900">
+            <div className="mt-5 rounded-[6px] bg-black text-white p-5 text-center">
+              <p className="text-[11px] text-neutral-400">Room code</p>
+              <p className="mt-1 font-mono tabular-nums text-4xl font-semibold tracking-[0.2em]">
                 {waitingRoom.roomId}
               </p>
-              <div className="mt-4 flex flex-col sm:flex-row gap-2.5 justify-center">
+              <div className="mt-4 grid grid-cols-2 gap-2">
                 <button
                   type="button"
                   onClick={() => copyText(waitingRoom.roomId, 'code')}
-                  className="min-h-[44px] px-4 inline-flex items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white text-sm font-medium text-slate-900 hover:bg-slate-100 transition-colors whitespace-nowrap cursor-pointer"
+                  className="win-control min-h-[42px] px-3 inline-flex items-center justify-center gap-1.5 border border-neutral-600 bg-neutral-900 hover:bg-neutral-800 text-xs font-medium text-white whitespace-nowrap cursor-pointer"
                 >
-                  {copiedCode ? <Check className="h-4 w-4 text-emerald-600" /> : <Copy className="h-4 w-4" />}
-                  {copiedCode ? 'Code copied' : 'Copy code'}
+                  {copiedCode ? (
+                    <Check className="h-4 w-4" strokeWidth={2} />
+                  ) : (
+                    <Copy className="h-4 w-4" strokeWidth={1.75} />
+                  )}
+                  {copiedCode ? 'Copied' : 'Copy code'}
                 </button>
                 <button
                   type="button"
                   onClick={() => copyText(shareUrl, 'link')}
-                  className="min-h-[44px] px-4 inline-flex items-center justify-center gap-2 rounded-xl bg-blue-700 text-white text-sm font-medium hover:bg-blue-800 transition-colors whitespace-nowrap cursor-pointer"
+                  className="win-control min-h-[42px] px-3 inline-flex items-center justify-center gap-1.5 bg-white hover:bg-neutral-200 text-xs font-semibold text-black whitespace-nowrap cursor-pointer"
                 >
-                  {copiedLink ? <Check className="h-4 w-4" /> : <Link2 className="h-4 w-4" />}
-                  {copiedLink ? 'Link copied' : 'Copy invite link'}
+                  {copiedLink ? (
+                    <Check className="h-4 w-4" strokeWidth={2} />
+                  ) : (
+                    <Link2 className="h-4 w-4" strokeWidth={1.75} />
+                  )}
+                  {copiedLink ? 'Copied' : 'Copy link'}
                 </button>
+                {canNativeShare && (
+                  <button
+                    type="button"
+                    onClick={() => void handleNativeShare()}
+                    className="col-span-2 win-control min-h-[42px] px-3 inline-flex items-center justify-center gap-1.5 border border-neutral-600 bg-neutral-900 hover:bg-neutral-800 text-xs font-medium text-white whitespace-nowrap cursor-pointer"
+                  >
+                    <Share2 className="h-4 w-4" strokeWidth={1.75} />
+                    Share invite
+                  </button>
+                )}
               </div>
             </div>
 
-            <div className="mt-6 divide-y divide-slate-200 border-t border-b border-slate-200">
-              <div className="py-3.5 flex items-center justify-between gap-3">
-                <div className="min-w-0">
-                  <p className="text-sm font-semibold text-slate-900 truncate">
-                    {host?.name ?? 'Player 1'}
-                  </p>
-                  <p className="text-xs text-slate-500">Player 1 · Ready</p>
+            <div className="mt-4 grid grid-cols-2 gap-3">
+              <div className="rounded-[6px] border border-black bg-white p-3.5 flex flex-col items-center text-center">
+                <div className="h-10 w-10 rounded-[5px] bg-black text-white font-mono font-semibold text-xs flex items-center justify-center">
+                  {host ? getInitials(host.name) : 'P1'}
                 </div>
-                <span className="text-xs font-medium text-emerald-700 whitespace-nowrap shrink-0">
-                  Joined
-                </span>
+                <p className="mt-2 text-sm font-semibold text-black truncate w-full">
+                  {host?.name ?? 'Player 1'}
+                </p>
+                <p className="mt-0.5 inline-flex items-center gap-1 text-[11px] text-neutral-600">
+                  <UserCheck className="h-3 w-3" strokeWidth={2} />
+                  Ready
+                </p>
               </div>
-              <div className="py-3.5 flex items-center justify-between gap-3">
-                <div className="min-w-0">
-                  <p className="text-sm font-medium text-slate-500 truncate">
-                    {guest ? guest.name : 'Waiting for Player 2…'}
-                  </p>
-                  <p className="text-xs text-slate-400">
-                    {guest ? 'Player 2 · Ready' : 'Share the room code or invite link'}
-                  </p>
+
+              <div className="rounded-[6px] border border-dashed border-neutral-400 bg-neutral-50 p-3.5 flex flex-col items-center text-center">
+                <div className="h-10 w-10 rounded-[5px] border border-neutral-300 bg-white text-neutral-500 font-mono font-semibold text-xs flex items-center justify-center">
+                  {guest ? getInitials(guest.name) : <Users className="h-4 w-4" strokeWidth={1.75} />}
                 </div>
-                <Users className="h-4 w-4 text-slate-400 shrink-0" />
+                <p className="mt-2 text-sm font-medium text-neutral-600 truncate w-full">
+                  {guest ? guest.name : 'Waiting…'}
+                </p>
+                <p className="mt-0.5 text-[11px] text-neutral-400">
+                  {guest ? 'Joined' : 'Player 2'}
+                </p>
               </div>
             </div>
-
-            <p className="mt-5 text-xs text-slate-500 text-center tabular-nums">
-              {MCQ_COUNT} MCQ · {TF_COUNT} True/False · {TOTAL_QUESTIONS} total questions
-            </p>
           </div>
         </main>
       </div>
@@ -160,138 +208,125 @@ export function LobbyScreen({
   }
 
   return (
-    <div className="min-h-dvh bg-slate-50 flex flex-col">
-      <header className="w-full max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-8">
-        <span className="text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0">
-          Combinatorics Duel
-        </span>
-        <span className="text-xs text-slate-500 whitespace-nowrap shrink-0">
-          Two-player math exam
+    <div className="min-h-dvh flex flex-col">
+      <header className="w-full h-12 win-mica border-b border-neutral-200 px-4 sm:px-6 flex items-center justify-between gap-4 pt-safe">
+        <div className="flex items-center gap-2 min-w-0">
+          <span className="h-7 w-7 rounded-[5px] bg-black text-white flex items-center justify-center shrink-0">
+            <Atom className="h-4 w-4" strokeWidth={1.75} />
+          </span>
+          <span className="text-sm font-semibold tracking-tight text-black whitespace-nowrap truncate">
+            Nuclear Chemistry
+          </span>
+        </div>
+        <span className="text-xs text-neutral-500 font-mono tabular-nums whitespace-nowrap">
+          {TOTAL_QUESTIONS} Qs
         </span>
       </header>
 
-      <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 py-8 lg:py-16 grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-center">
-        <section className="lg:col-span-7">
-          <p className="text-sm font-medium text-slate-500 tabular-nums">
-            {TOTAL_QUESTIONS} questions · {MCQ_COUNT} MCQ first · {TF_COUNT} True/False
-          </p>
-          <h1 className="mt-3 text-3xl sm:text-5xl font-bold tracking-tight text-slate-900 leading-[1.1] text-balance">
-            Enter your names and start solving together.
-          </h1>
-          <p className="mt-4 text-base text-slate-600 leading-relaxed max-w-xl">
-            No account needed. One player creates a room, the second joins with the code, and the shared stopwatch starts immediately. Solve all MCQs first, then True/False, with live scores and corrections side by side.
-          </p>
-
-          <div className="mt-8 grid grid-cols-3 gap-6 max-w-md border-t border-slate-200 pt-6">
-            <div>
-              <p className="font-mono tabular-nums text-2xl font-semibold text-slate-900">
-                {MCQ_COUNT}
-              </p>
-              <p className="mt-0.5 text-xs text-slate-500">MCQ first</p>
-            </div>
-            <div>
-              <p className="font-mono tabular-nums text-2xl font-semibold text-slate-900">
-                {TF_COUNT}
-              </p>
-              <p className="mt-0.5 text-xs text-slate-500">True / False</p>
-            </div>
-            <div>
-              <p className="font-mono tabular-nums text-2xl font-semibold text-slate-900">2</p>
-              <p className="mt-0.5 text-xs text-slate-500">Players synced</p>
-            </div>
+      <main className="flex-1 flex items-center justify-center px-4 py-8 sm:py-12">
+        <div className="w-full max-w-md win-surface p-6 sm:p-7 animate-soft-reveal">
+          <div className="mb-5">
+            <h1 className="text-2xl font-semibold tracking-tight text-black">
+              Start exam
+            </h1>
+            <p className="mt-1 text-sm text-neutral-600">
+              Enter your name to create a room or join your partner.
+            </p>
           </div>
-        </section>
 
-        <section className="lg:col-span-5">
-          <div className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 shadow-sm">
-            <form onSubmit={handleSubmit}>
-              <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-xl mb-6">
-                <button
-                  type="button"
-                  onClick={() => setMode('create')}
-                  className={`flex-1 min-h-[40px] rounded-lg text-sm font-medium transition-colors whitespace-nowrap cursor-pointer ${
-                    mode === 'create'
-                      ? 'bg-white text-slate-900 shadow-sm'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  Create room
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setMode('join')}
-                  className={`flex-1 min-h-[40px] rounded-lg text-sm font-medium transition-colors whitespace-nowrap cursor-pointer ${
-                    mode === 'join'
-                      ? 'bg-white text-slate-900 shadow-sm'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  Join room
-                </button>
-              </div>
+          <form onSubmit={handleSubmit}>
+            <div className="grid grid-cols-2 gap-1 p-1 bg-neutral-100 border border-neutral-200 rounded-[6px] mb-5">
+              <button
+                type="button"
+                onClick={() => setMode('create')}
+                className={`win-control min-h-[38px] text-sm font-medium whitespace-nowrap cursor-pointer ${
+                  mode === 'create'
+                    ? 'bg-white text-black border border-neutral-300 shadow-xs font-semibold'
+                    : 'text-neutral-600 hover:text-black border border-transparent'
+                }`}
+              >
+                Create room
+              </button>
+              <button
+                type="button"
+                onClick={() => setMode('join')}
+                className={`win-control min-h-[38px] text-sm font-medium whitespace-nowrap cursor-pointer ${
+                  mode === 'join'
+                    ? 'bg-white text-black border border-neutral-300 shadow-xs font-semibold'
+                    : 'text-neutral-600 hover:text-black border border-transparent'
+                }`}
+              >
+                Join room
+              </button>
+            </div>
 
-              <div>
-                <label htmlFor="player-name" className="block text-sm font-medium text-slate-700">
-                  Your name
+            <div>
+              <label htmlFor="player-name" className="block text-xs font-semibold text-neutral-800">
+                Your name
+              </label>
+              <input
+                id="player-name"
+                type="text"
+                required
+                autoFocus
+                maxLength={PLAYER_NAME_MAX_LENGTH}
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="e.g. Ahmed"
+                className="win-control mt-1.5 w-full min-h-[48px] px-3.5 border border-neutral-300 bg-neutral-50 text-base text-black placeholder:text-neutral-400 focus:outline-none focus:bg-white focus:border-black"
+              />
+            </div>
+
+            {mode === 'join' && (
+              <div className="mt-4">
+                <label htmlFor="room-code" className="block text-xs font-semibold text-neutral-800">
+                  Room code
                 </label>
                 <input
-                  id="player-name"
+                  id="room-code"
                   type="text"
                   required
-                  autoFocus
-                  maxLength={PLAYER_NAME_MAX_LENGTH}
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder="Enter your name"
-                  className="mt-1.5 w-full min-h-[48px] px-3.5 rounded-xl border border-slate-300 bg-white text-base text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-700 focus:border-blue-700"
+                  maxLength={6}
+                  value={joinCode}
+                  onChange={(e) => setJoinCode(normalizeRoomCode(e.target.value))}
+                  placeholder="ABC123"
+                  className="win-control mt-1.5 w-full min-h-[48px] px-3.5 border border-neutral-300 bg-neutral-50 font-mono tabular-nums tracking-[0.2em] uppercase text-base font-semibold text-black placeholder:text-neutral-400 placeholder:tracking-normal placeholder:font-normal focus:outline-none focus:bg-white focus:border-black"
                 />
               </div>
+            )}
 
-              {mode === 'join' && (
-                <div className="mt-4">
-                  <label htmlFor="room-code" className="block text-sm font-medium text-slate-700">
-                    Room code
-                  </label>
-                  <input
-                    id="room-code"
-                    type="text"
-                    required
-                    maxLength={6}
-                    value={joinCode}
-                    onChange={(e) => setJoinCode(normalizeRoomCode(e.target.value))}
-                    placeholder="ABC123"
-                    className="mt-1.5 w-full min-h-[48px] px-3.5 rounded-xl border border-slate-300 bg-white font-mono tabular-nums tracking-[0.16em] uppercase text-base text-slate-900 placeholder:text-slate-400 placeholder:tracking-normal focus:outline-none focus:ring-2 focus:ring-blue-700 focus:border-blue-700"
-                  />
-                </div>
-              )}
+            {errorMessage && (
+              <p className="mt-4 text-xs text-black bg-neutral-100 border border-black rounded-[5px] px-3 py-2.5">
+                {errorMessage}
+              </p>
+            )}
 
-              {errorMessage && (
-                <p className="mt-4 text-sm text-rose-700 bg-rose-50 border border-rose-200 rounded-xl px-3.5 py-2.5">
-                  {errorMessage}
-                </p>
-              )}
+            <button
+              type="submit"
+              disabled={
+                actionBusy ||
+                !isValidDisplayName(name) ||
+                (mode === 'join' && joinCode.length !== 6)
+              }
+              className="win-control mt-5 w-full min-h-[48px] px-5 inline-flex items-center justify-center gap-2 bg-black text-white text-sm font-semibold hover:bg-neutral-800 active:scale-[0.99] disabled:opacity-40 cursor-pointer"
+            >
+              {actionBusy
+                ? mode === 'create'
+                  ? 'Creating room…'
+                  : 'Joining room…'
+                : mode === 'create'
+                  ? 'Create room'
+                  : 'Join & start'}
+              <ArrowRight className="h-4 w-4" strokeWidth={1.75} />
+            </button>
+          </form>
 
-              <button
-                type="submit"
-                disabled={
-                  actionBusy ||
-                  !isValidDisplayName(name) ||
-                  (mode === 'join' && joinCode.length !== 6)
-                }
-                className="mt-6 w-full min-h-[48px] px-5 inline-flex items-center justify-center gap-2 rounded-xl bg-blue-700 text-white text-sm font-semibold hover:bg-blue-800 disabled:opacity-50 transition-colors cursor-pointer"
-              >
-                {actionBusy
-                  ? mode === 'create'
-                    ? 'Creating room…'
-                    : 'Joining room…'
-                  : mode === 'create'
-                    ? 'Create exam room'
-                    : 'Join & start stopwatch'}
-                <ArrowRight className="h-4 w-4" />
-              </button>
-            </form>
+          <div className="mt-5 pt-4 border-t border-neutral-200 flex items-center justify-center gap-3 text-xs text-neutral-500 tabular-nums">
+            <span>{MCQ_COUNT} MCQs</span>
+            <span aria-hidden="true">·</span>
+            <span>{TF_COUNT} True/False</span>
           </div>
-        </section>
+        </div>
       </main>
     </div>
   );

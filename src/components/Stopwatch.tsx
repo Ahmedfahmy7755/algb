@@ -25,10 +25,10 @@ export function Stopwatch({ startedAt, finishedAt = null, className = '' }: Stop
 
   return (
     <div
-      className={`inline-flex items-center gap-1.5 font-mono tabular-nums text-sm font-medium text-slate-900 whitespace-nowrap shrink-0 ${className}`}
+      className={`inline-flex items-center gap-1.5 font-mono tabular-nums text-xs sm:text-sm font-medium text-black whitespace-nowrap shrink-0 ${className}`}
       aria-label={`Elapsed time ${formatStopwatch(elapsed)}`}
     >
-      <Timer className="h-4 w-4 text-blue-700 shrink-0" />
+      <Timer className="h-3.5 w-3.5 text-black shrink-0" strokeWidth={1.75} />
       <span>{formatStopwatch(elapsed)}</span>
     </div>
   );

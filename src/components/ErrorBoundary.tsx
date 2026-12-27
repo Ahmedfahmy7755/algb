@@ -1,5 +1,5 @@
 import { Component, ErrorInfo, ReactNode } from 'react';
-import { AlertCircle, RotateCcw } from 'lucide-react';
+import { AlertTriangle, RotateCcw } from 'lucide-react';
 
 interface Props {
   children: ReactNode;
@@ -49,19 +49,19 @@ export class ErrorBoundary extends Component<Props, State> {
       }
 
       return (
-        <div className="min-h-dvh flex items-center justify-center bg-slate-50 px-4">
-          <div className="w-full max-w-md bg-white border border-slate-200 rounded-2xl p-6 text-center shadow-sm">
-            <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-xl bg-rose-50 text-rose-600">
-              <AlertCircle className="h-6 w-6" />
+        <div className="min-h-dvh flex items-center justify-center bg-neutral-100 px-4">
+          <div className="w-full max-w-md win-surface p-6 text-center">
+            <div className="mx-auto mb-4 flex h-11 w-11 items-center justify-center rounded-[6px] border border-black bg-white text-black">
+              <AlertTriangle className="h-5 w-5" strokeWidth={1.75} />
             </div>
-            <h1 className="text-lg font-semibold text-slate-900">Unable to continue</h1>
-            <p className="mt-2 text-sm text-slate-600 leading-relaxed">{friendlyMessage}</p>
+            <h1 className="text-lg font-semibold text-black">Unable to continue</h1>
+            <p className="mt-2 text-sm text-neutral-600 leading-relaxed">{friendlyMessage}</p>
             <button
               type="button"
               onClick={this.handleReload}
-              className="mt-6 inline-flex items-center justify-center gap-2 min-h-[44px] px-5 rounded-xl bg-slate-900 text-white text-sm font-medium hover:bg-slate-800 transition-colors cursor-pointer"
+              className="mt-6 inline-flex items-center justify-center gap-2 min-h-[42px] px-5 win-control bg-black text-white text-sm font-medium hover:bg-neutral-800 cursor-pointer"
             >
-              <RotateCcw className="h-4 w-4" />
+              <RotateCcw className="h-4 w-4" strokeWidth={1.75} />
               Reload page
             </button>
           </div>

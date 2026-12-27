@@ -1,10 +1,27 @@
 import { useMemo, useState } from 'react';
-import { CheckCircle2, Flag, SkipForward, X, XCircle } from 'lucide-react';
+import {
+  CheckCircle2,
+  Flag,
+  Grid3X3,
+  MessageSquare,
+  SkipForward,
+  Users,
+  X,
+  XCircle,
+} from 'lucide-react';
 import { MCQ_COUNT, QUESTIONS } from '../data/questions';
-import { computeScoreMetrics } from '../lib/examService';
-import { PlayerAnswer, PlayerProfile, TOTAL_QUESTIONS } from '../types/exam';
+import { computeScoreMetrics, getInitials } from '../lib/examService';
+import {
+  ChatMessage,
+  MessageKind,
+  PlayerAnswer,
+  PlayerProfile,
+  TOTAL_QUESTIONS,
+} from '../types/exam';
+import { ChatPanel } from './ChatPanel';
 
 type NavFilter = 'all' | 'mcq' | 'tf' | 'skipped';
+export type RailTab = 'progress' | 'chat' | 'map';
 
 interface PlayerSideRailProps {
   currentUserUid: string;
@@ -12,20 +29,18 @@ interface PlayerSideRailProps {
   myAnswers: Record<number, PlayerAnswer>;
   opponentAnswers: Record<number, PlayerAnswer>;
   currentIndex: number;
+  messages: ChatMessage[];
+  unreadCount: number;
+  activeTab: RailTab;
+  onTabChange: (tab: RailTab) => void;
+  onSendMessage: (text: string, kind?: MessageKind, refQuestionIndex?: number | null) => Promise<void>;
   onJumpToQuestion: (index: number) => void;
   onRequestFinish: () => void;
   isMobileDrawer?: boolean;
   onCloseMobile?: () => void;
 }
 
-function getInitials(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return '?';
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-  return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
-}
-
-function PlayerProgressCard({
+function PlayerProgressRow({
   player,
   isMe,
 }: {
@@ -34,8 +49,8 @@ function PlayerProgressCard({
 }) {
   if (!player) {
     return (
-      <div className="p-4 border-b border-slate-200">
-        <p className="text-sm font-medium text-slate-500">Waiting for opponent to join…</p>
+      <div className="p-4 border-b border-neutral-200">
+        <p className="text-xs text-neutral-500">Waiting for partner…</p>
       </div>
     );
   }
@@ -44,56 +59,56 @@ function PlayerProgressCard({
   const progressPct = Math.round(((metrics.answered + metrics.skipped) / TOTAL_QUESTIONS) * 100);
 
   return (
-    <div className="p-4 border-b border-slate-200 last:border-b-0">
-      <div className="flex items-start justify-between gap-3">
+    <div className="p-4 border-b border-neutral-200 last:border-b-0">
+      <div className="flex items-center justify-between gap-3">
         <div className="flex items-center gap-3 min-w-0">
           <div
-            className={`h-10 w-10 rounded-xl flex items-center justify-center text-sm font-semibold shrink-0 ${
-              isMe ? 'bg-blue-700 text-white' : 'bg-slate-200 text-slate-800'
+            className={`h-9 w-9 rounded-[5px] flex items-center justify-center font-mono text-xs font-semibold shrink-0 ${
+              isMe ? 'bg-black text-white' : 'bg-white text-black border border-black'
             }`}
           >
             {getInitials(player.name)}
           </div>
           <div className="min-w-0">
-            <div className="flex items-center gap-1.5 min-w-0">
-              <p className="text-sm font-semibold text-slate-900 truncate">{player.name}</p>
-              {isMe && <span className="text-xs text-slate-500 shrink-0">(You)</span>}
-            </div>
-            <p className="text-xs text-slate-500 tabular-nums mt-0.5">
-              Q{player.currentIndex + 1} · {player.finished ? 'Finished' : `${progressPct}% reached`}
+            <p className="text-sm font-semibold text-black truncate">
+              {player.name}
+              {isMe && <span className="ml-1.5 text-[11px] font-normal text-neutral-500">You</span>}
+            </p>
+            <p className="text-xs text-neutral-500 tabular-nums">
+              {player.finished ? 'Finished' : `Q${player.currentIndex + 1}`}
             </p>
           </div>
         </div>
         <div className="text-right shrink-0">
-          <p className="font-mono tabular-nums text-base font-semibold text-slate-900">
+          <p className="font-mono tabular-nums text-base font-semibold text-black leading-none">
             {metrics.markLabel}
           </p>
-          <p className="font-mono tabular-nums text-xs text-slate-500">{metrics.percentLabel}</p>
+          <p className="font-mono tabular-nums text-[11px] text-neutral-500 mt-1">
+            {metrics.percentLabel}
+          </p>
         </div>
       </div>
 
-      <div className="mt-3 h-1.5 w-full rounded-full bg-slate-100 overflow-hidden">
+      <div className="mt-3 h-1.5 w-full rounded-[2px] bg-neutral-200 overflow-hidden">
         <div
-          className={`h-full rounded-full transition-transform origin-left duration-200 ${
-            isMe ? 'bg-blue-700' : 'bg-slate-600'
+          className={`h-full transition-transform origin-left duration-300 ${
+            isMe ? 'bg-black' : 'bg-neutral-500'
           }`}
           style={{ transform: `scaleX(${Math.min(1, progressPct / 100)})` }}
         />
       </div>
 
-      <div className="mt-3 flex items-center gap-3 text-xs text-slate-600 tabular-nums flex-wrap">
-        <span className="inline-flex items-center gap-1">
-          <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
+      <div className="mt-2.5 flex items-center gap-3 text-xs text-neutral-600 tabular-nums">
+        <span className="inline-flex items-center gap-1 text-black">
+          <CheckCircle2 className="h-3.5 w-3.5" strokeWidth={2} />
           {metrics.correct}
         </span>
-        <span aria-hidden="true" className="text-slate-300">·</span>
         <span className="inline-flex items-center gap-1">
-          <XCircle className="h-3.5 w-3.5 text-rose-600" />
+          <XCircle className="h-3.5 w-3.5" strokeWidth={1.75} />
           {metrics.wrong}
         </span>
-        <span aria-hidden="true" className="text-slate-300">·</span>
         <span className="inline-flex items-center gap-1">
-          <SkipForward className="h-3.5 w-3.5 text-amber-600" />
+          <SkipForward className="h-3.5 w-3.5" strokeWidth={1.75} />
           {metrics.skipped}
         </span>
       </div>
@@ -107,6 +122,11 @@ export function PlayerSideRail({
   myAnswers,
   opponentAnswers,
   currentIndex,
+  messages,
+  unreadCount,
+  activeTab,
+  onTabChange,
+  onSendMessage,
   onJumpToQuestion,
   onRequestFinish,
   isMobileDrawer = false,
@@ -141,119 +161,188 @@ export function PlayerSideRail({
   };
 
   return (
-    <aside className="flex flex-col h-full bg-white border border-slate-200 rounded-2xl overflow-hidden">
-      <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between gap-2">
-        <h2 className="text-sm font-semibold text-slate-900">Players & Progress</h2>
+    <aside
+      className={`flex flex-col bg-white overflow-hidden ${
+        isMobileDrawer ? 'h-full' : 'win-surface'
+      }`}
+    >
+      <div className="border-b border-neutral-200 bg-neutral-50 flex items-center px-1">
+        <div className="flex-1 grid grid-cols-3">
+          <button
+            type="button"
+            onClick={() => onTabChange('progress')}
+            className={`min-h-[42px] px-2 border-b-2 inline-flex items-center justify-center gap-1.5 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+              activeTab === 'progress'
+                ? 'border-black text-black font-semibold bg-white'
+                : 'border-transparent text-neutral-600 hover:text-black'
+            }`}
+          >
+            <Users className="h-3.5 w-3.5" strokeWidth={1.75} />
+            Score
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onTabChange('chat')}
+            className={`relative min-h-[42px] px-2 border-b-2 inline-flex items-center justify-center gap-1.5 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+              activeTab === 'chat'
+                ? 'border-black text-black font-semibold bg-white'
+                : 'border-transparent text-neutral-600 hover:text-black'
+            }`}
+          >
+            <MessageSquare className="h-3.5 w-3.5" strokeWidth={1.75} />
+            Chat
+            {unreadCount > 0 && activeTab !== 'chat' && (
+              <span className="ml-0.5 min-w-[17px] h-[17px] px-1 rounded-[4px] bg-black text-white font-mono text-[10px] font-semibold flex items-center justify-center">
+                {unreadCount > 9 ? '9+' : unreadCount}
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onTabChange('map')}
+            className={`min-h-[42px] px-2 border-b-2 inline-flex items-center justify-center gap-1.5 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+              activeTab === 'map'
+                ? 'border-black text-black font-semibold bg-white'
+                : 'border-transparent text-neutral-600 hover:text-black'
+            }`}
+          >
+            <Grid3X3 className="h-3.5 w-3.5" strokeWidth={1.75} />
+            Map
+          </button>
+        </div>
+
         {isMobileDrawer && onCloseMobile && (
           <button
             type="button"
             onClick={onCloseMobile}
-            className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900 transition-colors cursor-pointer"
-            aria-label="Close progress drawer"
+            className="win-control min-h-[36px] min-w-[36px] mr-1 flex items-center justify-center text-neutral-600 hover:bg-neutral-200 hover:text-black cursor-pointer shrink-0"
+            aria-label="Close panel"
           >
-            <X className="h-5 w-5" />
+            <X className="h-4 w-4" strokeWidth={1.75} />
           </button>
         )}
       </div>
 
-      <div>
-        <PlayerProgressCard player={me} isMe={true} />
-        <PlayerProgressCard player={opponent} isMe={false} />
-      </div>
+      {activeTab === 'progress' && (
+        <div className="flex flex-col flex-1 overflow-y-auto">
+          <PlayerProgressRow player={me} isMe={true} />
+          <PlayerProgressRow player={opponent} isMe={false} />
 
-      <div className="px-4 pt-4 pb-2 border-t border-slate-200">
-        <div className="flex items-center justify-between gap-2 mb-3">
-          <h3 className="text-xs font-semibold text-slate-700">Question Map</h3>
-          <span className="text-xs text-slate-500 tabular-nums">
-            {visibleIndices.length} shown
-          </span>
-        </div>
-
-        <div className="grid grid-cols-4 gap-1 p-1 bg-slate-100 rounded-xl">
-          {(
-            [
-              { id: 'all', label: 'All' },
-              { id: 'mcq', label: 'MCQ' },
-              { id: 'tf', label: 'T/F' },
-              { id: 'skipped', label: `Skip (${skippedCount})` },
-            ] as const
-          ).map((tab) => (
+          <div className="p-4 border-t border-neutral-200 mt-auto">
             <button
-              key={tab.id}
               type="button"
-              onClick={() => setFilter(tab.id)}
-              className={`min-h-[34px] px-1.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap truncate cursor-pointer ${
-                filter === tab.id
-                  ? 'bg-white text-slate-900 shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
+              onClick={() => {
+                if (isMobileDrawer && onCloseMobile) onCloseMobile();
+                onRequestFinish();
+              }}
+              className="win-control w-full min-h-[42px] inline-flex items-center justify-center gap-2 border border-black bg-white text-black text-xs font-semibold hover:bg-neutral-100 cursor-pointer"
             >
-              {tab.label}
+              <Flag className="h-3.5 w-3.5" strokeWidth={1.75} />
+              Finish exam
             </button>
-          ))}
-        </div>
-      </div>
-
-      <div className="flex-1 overflow-y-auto px-4 py-3 max-h-[340px] lg:max-h-[380px]">
-        {visibleIndices.length === 0 ? (
-          <p className="py-6 text-center text-xs text-slate-500">
-            No skipped questions right now.
-          </p>
-        ) : (
-          <div className="grid grid-cols-6 sm:grid-cols-8 lg:grid-cols-6 gap-1.5">
-            {visibleIndices.map((idx) => {
-              const myAns = myAnswers[idx];
-              const oppAns = opponentAnswers[idx];
-              const isCurrent = idx === currentIndex;
-
-              let tileClass = 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100';
-              if (myAns?.status === 'answered') {
-                tileClass = myAns.isCorrect
-                  ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                  : 'bg-rose-50 text-rose-800 border-rose-200';
-              } else if (myAns?.status === 'skipped') {
-                tileClass = 'bg-amber-50 text-amber-800 border-amber-200';
-              }
-
-              return (
-                <button
-                  key={idx}
-                  type="button"
-                  onClick={() => handleSelect(idx)}
-                  className={`relative min-h-[36px] rounded-lg border font-mono tabular-nums text-xs font-medium transition-colors cursor-pointer ${tileClass} ${
-                    isCurrent ? 'ring-2 ring-blue-700 ring-offset-1 z-10' : ''
-                  }`}
-                  aria-label={`Question ${idx + 1}${myAns?.status === 'answered' ? (myAns.isCorrect ? ', correct' : ', wrong') : myAns?.status === 'skipped' ? ', skipped' : ''}${oppAns?.status === 'answered' ? ', opponent answered' : ''}`}
-                >
-                  {idx + 1}
-                  {oppAns?.status === 'answered' && (
-                    <span
-                      aria-hidden="true"
-                      className={`absolute bottom-0.5 right-0.5 h-1.5 w-1.5 rounded-full ${
-                        oppAns.isCorrect ? 'bg-emerald-600' : 'bg-rose-600'
-                      }`}
-                    />
-                  )}
-                </button>
-              );
-            })}
           </div>
-        )}
-      </div>
+        </div>
+      )}
 
-      <div className="px-4 py-3 border-t border-slate-200 bg-slate-50/70">
-        <button
-          type="button"
-          onClick={() => {
-            if (isMobileDrawer && onCloseMobile) onCloseMobile();
-            onRequestFinish();
-          }}
-          className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white text-slate-900 text-sm font-medium hover:bg-slate-100 transition-colors cursor-pointer"
-        >
-          <Flag className="h-4 w-4 text-slate-700" />
-          Finish Exam & Leaderboard
-        </button>
-      </div>
+      {activeTab === 'chat' && (
+        <div className="flex-1 min-h-0">
+          <ChatPanel
+            messages={messages}
+            currentUserUid={currentUserUid}
+            opponentName={opponent?.name ?? null}
+            currentQuestionIndex={currentIndex}
+            onSendMessage={onSendMessage}
+            onJumpToQuestion={handleSelect}
+            compact={isMobileDrawer}
+          />
+        </div>
+      )}
+
+      {activeTab === 'map' && (
+        <div className="flex flex-col flex-1 min-h-0">
+          <div className="px-4 pt-3 pb-2">
+            <div className="grid grid-cols-4 gap-1 p-1 bg-neutral-100 border border-neutral-200 rounded-[5px]">
+              {(
+                [
+                  { id: 'all', label: 'All' },
+                  { id: 'mcq', label: 'MCQ' },
+                  { id: 'tf', label: 'T/F' },
+                  { id: 'skipped', label: `Skip (${skippedCount})` },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setFilter(tab.id)}
+                  className={`win-control min-h-[30px] px-1.5 text-[11px] font-medium whitespace-nowrap truncate cursor-pointer ${
+                    filter === tab.id
+                      ? 'bg-white text-black border border-neutral-300 shadow-xs font-semibold'
+                      : 'text-neutral-600 hover:text-black border border-transparent'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex-1 overflow-y-auto px-4 pb-4 max-h-[360px] lg:max-h-[420px]">
+            {visibleIndices.length === 0 ? (
+              <p className="py-10 text-center text-xs text-neutral-500">
+                No skipped questions.
+              </p>
+            ) : (
+              <div className="grid grid-cols-5 sm:grid-cols-8 lg:grid-cols-5 gap-1.5">
+                {visibleIndices.map((idx) => {
+                  const myAns = myAnswers[idx];
+                  const oppAns = opponentAnswers[idx];
+                  const isCurrent = idx === currentIndex;
+
+                  let tileClass =
+                    'bg-white text-neutral-700 border-neutral-200 hover:border-neutral-500';
+                  if (myAns?.status === 'answered') {
+                    tileClass = myAns.isCorrect
+                      ? 'bg-black text-white border-black'
+                      : 'bg-neutral-100 win-hatch text-black border-neutral-500 border-dashed';
+                  } else if (myAns?.status === 'skipped') {
+                    tileClass = 'bg-neutral-50 text-neutral-600 border-neutral-400 border-dotted';
+                  }
+
+                  return (
+                    <button
+                      key={idx}
+                      type="button"
+                      onClick={() => handleSelect(idx)}
+                      className={`win-control relative min-h-[38px] border font-mono tabular-nums text-xs font-medium cursor-pointer ${tileClass} ${
+                        isCurrent ? 'ring-2 ring-black ring-offset-1 z-10 font-semibold' : ''
+                      }`}
+                      aria-label={`Question ${idx + 1}`}
+                    >
+                      {idx + 1}
+                      {oppAns?.status === 'answered' && (
+                        <span
+                          aria-hidden="true"
+                          className={`absolute bottom-1 right-1 h-1.5 w-1.5 rounded-full ${
+                            myAns?.status === 'answered' && myAns.isCorrect
+                              ? oppAns.isCorrect
+                                ? 'bg-white'
+                                : 'border border-white bg-transparent'
+                              : oppAns.isCorrect
+                                ? 'bg-black'
+                                : 'border border-black bg-white'
+                          }`}
+                        />
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </aside>
   );
 }

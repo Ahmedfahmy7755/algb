@@ -54,12 +54,25 @@ export interface PlayerAnswer {
   answeredAt: unknown;
 }
 
+export type MessageKind = 'chat' | 'reaction' | 'question_ping';
+
+export interface ChatMessage {
+  messageId: string;
+  senderUid: string;
+  senderName: string;
+  text: string;
+  kind: MessageKind;
+  refQuestionIndex: number | null;
+  createdAt: unknown;
+}
+
 // Validation constants mirrored verbatim from firebase-blueprint.json
-export const TOTAL_QUESTIONS = 196;
+export const TOTAL_QUESTIONS = 100;
 export const ROOM_CODE_REGEX = /^[A-Z0-9]{6}$/;
 export const VALID_ID_REGEX = /^[a-zA-Z0-9_-]+$/;
 export const PLAYER_NAME_MAX_LENGTH = 40;
 export const PLAYER_NAME_MIN_LENGTH = 1;
+export const CHAT_MESSAGE_MAX_LENGTH = 300;
 
 export enum OperationType {
   CREATE = 'create',

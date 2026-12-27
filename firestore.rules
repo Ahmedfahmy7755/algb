@@ -66,7 +66,7 @@ service cloud.firestore {
         : (data.participantUids.size() == 2 && data.participantUids[1] == data.guestUid && data.guestUid != data.hostUid))
       && data.status in ['waiting', 'active', 'finished']
       && data.totalQuestions is int
-      && data.totalQuestions == 196
+      && data.totalQuestions == 100
       && data.createdAt is timestamp
       && (data.startedAt == null || data.startedAt is timestamp)
       && (data.finishedAt == null || data.finishedAt is timestamp)
@@ -110,21 +110,21 @@ service cloud.firestore {
       && data.role in ['host', 'guest']
       && data.currentIndex is int
       && data.currentIndex >= 0
-      && data.currentIndex <= 195
+      && data.currentIndex <= 99
       && data.answeredCount is int
       && data.answeredCount >= 0
-      && data.answeredCount <= 196
+      && data.answeredCount <= 100
       && data.correctCount is int
       && data.correctCount >= 0
-      && data.correctCount <= 196
+      && data.correctCount <= 100
       && data.wrongCount is int
       && data.wrongCount >= 0
-      && data.wrongCount <= 196
+      && data.wrongCount <= 100
       && data.skippedCount is int
       && data.skippedCount >= 0
-      && data.skippedCount <= 196
+      && data.skippedCount <= 100
       && data.correctCount + data.wrongCount == data.answeredCount
-      && data.answeredCount + data.skippedCount <= 196
+      && data.answeredCount + data.skippedCount <= 100
       && data.finished is bool
       && (data.finishedAt == null || data.finishedAt is timestamp)
       && data.joinedAt is timestamp
@@ -153,7 +153,7 @@ service cloud.firestore {
       && isValidId(data.playerUid)
       && data.questionIndex is int
       && data.questionIndex >= 0
-      && data.questionIndex <= 195
+      && data.questionIndex <= 99
       && data.questionId is string
       && data.questionId.size() >= 1
       && data.questionId.size() <= 40
@@ -166,9 +166,42 @@ service cloud.firestore {
       && data.answeredAt is timestamp;
     }
 
+    function isValidMessage(data, messageId) {
+      return data.keys().hasAll([
+        'messageId',
+        'senderUid',
+        'senderName',
+        'text',
+        'kind',
+        'refQuestionIndex',
+        'createdAt'
+      ])
+      && data.keys().hasOnly([
+        'messageId',
+        'senderUid',
+        'senderName',
+        'text',
+        'kind',
+        'refQuestionIndex',
+        'createdAt'
+      ])
+      && data.messageId == messageId
+      && isValidId(data.messageId)
+      && data.messageId.size() <= 64
+      && isValidId(data.senderUid)
+      && data.senderName is string
+      && data.senderName.size() >= 1
+      && data.senderName.size() <= 40
+      && data.text is string
+      && data.text.size() >= 1
+      && data.text.size() <= 300
+      && data.kind in ['chat', 'reaction', 'question_ping']
+      && (data.refQuestionIndex == null || (data.refQuestionIndex is int && data.refQuestionIndex >= 0 && data.refQuestionIndex <= 99))
+      && data.createdAt is timestamp;
+    }
+
     // ---- /rooms/{roomId} (Name-only access scoped strictly by 6-char room code) ----
     match /rooms/{roomId} {
-      // Allow direct lookup by exact 6-char room code; block listing/scraping all rooms.
       allow get: if isValidRoomCode(roomId);
       allow list: if false;
 
@@ -191,7 +224,6 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          // Action: Player 2 joins a waiting room and starts the shared stopwatch
           (
             existing().status == 'waiting'
             && existing().guestUid == null
@@ -204,7 +236,6 @@ service cloud.firestore {
             && existsAfter(/databases/$(database)/documents/rooms/$(roomId)/players/$(incoming().guestUid))
           )
           ||
-          // Action: Finish active exam
           (
             existing().status == 'active'
             && incoming().guestUid == existing().guestUid
@@ -252,7 +283,6 @@ service cloud.firestore {
           && incoming().joinedAt == existing().joinedAt
           && incoming().updatedAt == request.time
           && (
-            // Action: Update live exam progress/counts while not finished
             (
               existing().finished == false
               && incoming().finished == false
@@ -268,7 +298,6 @@ service cloud.firestore {
               ])
             )
             ||
-            // Action: Mark player finished
             (
               existing().finished == false
               && incoming().finished == true
@@ -319,6 +348,21 @@ service cloud.firestore {
           && existsAfter(/databases/$(database)/documents/rooms/$(roomId)/players/$(incoming().playerUid));
 
         allow delete: if false;
+      }
+
+      // ---- /rooms/{roomId}/messages/{messageId} ----
+      match /messages/{messageId} {
+        allow get: if isValidRoomCode(roomId) && isValidId(messageId) && exists(roomPath(roomId));
+        allow list: if isValidRoomCode(roomId) && exists(roomPath(roomId));
+
+        allow create: if isValidRoomCode(roomId)
+          && isValidId(messageId)
+          && isValidMessage(incoming(), messageId)
+          && incoming().createdAt == request.time
+          && exists(roomPath(roomId))
+          && incoming().senderUid in get(roomPath(roomId)).data.participantUids;
+
+        allow update, delete: if false;
       }
     }
   }
