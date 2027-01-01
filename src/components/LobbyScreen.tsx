@@ -1,16 +1,16 @@
 import { FormEvent, useState } from 'react';
 import {
   ArrowRight,
-  Atom,
   Check,
   Copy,
   Link2,
   LogOut,
   Share2,
+  Sigma,
   UserCheck,
   Users,
 } from 'lucide-react';
-import { MCQ_COUNT, TF_COUNT } from '../data/questions';
+import { LESSONS, MCQ_COUNT, TF_COUNT } from '../data/questions';
 import {
   getInitials,
   isValidDisplayName,
@@ -89,8 +89,8 @@ export function LobbyScreen({
     if (!waitingRoom || !canNativeShare) return;
     try {
       await navigator.share({
-        title: 'Nuclear Chemistry Duel',
-        text: `Join my Nuclear Chemistry exam! Room code: ${waitingRoom.roomId}`,
+        title: 'Calculus Duel',
+        text: `Join my Calculus exam! Room code: ${waitingRoom.roomId}`,
         url: shareUrl,
       });
     } catch {
@@ -107,10 +107,10 @@ export function LobbyScreen({
         <header className="w-full h-12 win-mica border-b border-neutral-200 px-4 flex items-center justify-between gap-3 pt-safe">
           <div className="flex items-center gap-2 min-w-0">
             <span className="h-7 w-7 rounded-[5px] bg-black text-white flex items-center justify-center shrink-0">
-              <Atom className="h-4 w-4" strokeWidth={1.75} />
+              <Sigma className="h-4 w-4" strokeWidth={1.75} />
             </span>
             <span className="text-sm font-semibold tracking-tight text-black whitespace-nowrap truncate">
-              Nuclear Chemistry
+              Calculus Exam
             </span>
           </div>
           <button
@@ -212,10 +212,10 @@ export function LobbyScreen({
       <header className="w-full h-12 win-mica border-b border-neutral-200 px-4 sm:px-6 flex items-center justify-between gap-4 pt-safe">
         <div className="flex items-center gap-2 min-w-0">
           <span className="h-7 w-7 rounded-[5px] bg-black text-white flex items-center justify-center shrink-0">
-            <Atom className="h-4 w-4" strokeWidth={1.75} />
+            <Sigma className="h-4 w-4" strokeWidth={1.75} />
           </span>
           <span className="text-sm font-semibold tracking-tight text-black whitespace-nowrap truncate">
-            Nuclear Chemistry
+            Calculus Exam
           </span>
         </div>
         <span className="text-xs text-neutral-500 font-mono tabular-nums whitespace-nowrap">
@@ -321,7 +321,9 @@ export function LobbyScreen({
             </button>
           </form>
 
-          <div className="mt-5 pt-4 border-t border-neutral-200 flex items-center justify-center gap-3 text-xs text-neutral-500 tabular-nums">
+          <div className="mt-5 pt-4 border-t border-neutral-200 flex items-center justify-center gap-2.5 text-xs text-neutral-500 tabular-nums">
+            <span>{LESSONS.length} lessons</span>
+            <span aria-hidden="true">·</span>
             <span>{MCQ_COUNT} MCQs</span>
             <span aria-hidden="true">·</span>
             <span>{TF_COUNT} True/False</span>

@@ -51,7 +51,19 @@ service cloud.firestore {
         'createdAt',
         'startedAt',
         'finishedAt',
-        'updatedAt'
+        'updatedAt',
+        'isPaused',
+        'pausedAt',
+        'totalPausedMs',
+        'breakUntil',
+        'breakDurationSec',
+        'scheduledBreakAtMs',
+        'scheduledBreakDurationSec',
+        'timeLimitSec',
+        'highlightedIndices',
+        'lockedMode',
+        'unlockedIndices',
+        'aiPickSummary'
       ])
       && data.roomId == roomId
       && isValidRoomCode(data.roomId)
@@ -66,11 +78,23 @@ service cloud.firestore {
         : (data.participantUids.size() == 2 && data.participantUids[1] == data.guestUid && data.guestUid != data.hostUid))
       && data.status in ['waiting', 'active', 'finished']
       && data.totalQuestions is int
-      && data.totalQuestions == 100
+      && data.totalQuestions == 258
       && data.createdAt is timestamp
       && (data.startedAt == null || data.startedAt is timestamp)
       && (data.finishedAt == null || data.finishedAt is timestamp)
-      && data.updatedAt is timestamp;
+      && data.updatedAt is timestamp
+      && (!('isPaused' in data) || data.isPaused is bool)
+      && (!('pausedAt' in data) || data.pausedAt == null || data.pausedAt is timestamp)
+      && (!('totalPausedMs' in data) || (data.totalPausedMs is int && data.totalPausedMs >= 0 && data.totalPausedMs <= 864000000))
+      && (!('breakUntil' in data) || data.breakUntil == null || data.breakUntil is timestamp)
+      && (!('breakDurationSec' in data) || data.breakDurationSec == null || (data.breakDurationSec is int && data.breakDurationSec >= 30 && data.breakDurationSec <= 7200))
+      && (!('scheduledBreakAtMs' in data) || data.scheduledBreakAtMs == null || (data.scheduledBreakAtMs is int && data.scheduledBreakAtMs >= 10000 && data.scheduledBreakAtMs <= 86400000))
+      && (!('scheduledBreakDurationSec' in data) || data.scheduledBreakDurationSec == null || (data.scheduledBreakDurationSec is int && data.scheduledBreakDurationSec >= 30 && data.scheduledBreakDurationSec <= 3600))
+      && (!('timeLimitSec' in data) || data.timeLimitSec == null || (data.timeLimitSec is int && data.timeLimitSec >= 60 && data.timeLimitSec <= 21600))
+      && (!('highlightedIndices' in data) || (data.highlightedIndices is list && data.highlightedIndices.size() <= 258))
+      && (!('lockedMode' in data) || data.lockedMode is bool)
+      && (!('unlockedIndices' in data) || (data.unlockedIndices is list && data.unlockedIndices.size() <= 258))
+      && (!('aiPickSummary' in data) || data.aiPickSummary == null || (data.aiPickSummary is string && data.aiPickSummary.size() <= 240));
     }
 
     function isValidPlayer(data, playerUid) {
@@ -110,21 +134,21 @@ service cloud.firestore {
       && data.role in ['host', 'guest']
       && data.currentIndex is int
       && data.currentIndex >= 0
-      && data.currentIndex <= 99
+      && data.currentIndex <= 257
       && data.answeredCount is int
       && data.answeredCount >= 0
-      && data.answeredCount <= 100
+      && data.answeredCount <= 258
       && data.correctCount is int
       && data.correctCount >= 0
-      && data.correctCount <= 100
+      && data.correctCount <= 258
       && data.wrongCount is int
       && data.wrongCount >= 0
-      && data.wrongCount <= 100
+      && data.wrongCount <= 258
       && data.skippedCount is int
       && data.skippedCount >= 0
-      && data.skippedCount <= 100
+      && data.skippedCount <= 258
       && data.correctCount + data.wrongCount == data.answeredCount
-      && data.answeredCount + data.skippedCount <= 100
+      && data.answeredCount + data.skippedCount <= 258
       && data.finished is bool
       && (data.finishedAt == null || data.finishedAt is timestamp)
       && data.joinedAt is timestamp
@@ -153,7 +177,7 @@ service cloud.firestore {
       && isValidId(data.playerUid)
       && data.questionIndex is int
       && data.questionIndex >= 0
-      && data.questionIndex <= 99
+      && data.questionIndex <= 257
       && data.questionId is string
       && data.questionId.size() >= 1
       && data.questionId.size() <= 40
@@ -196,7 +220,7 @@ service cloud.firestore {
       && data.text.size() >= 1
       && data.text.size() <= 300
       && data.kind in ['chat', 'reaction', 'question_ping']
-      && (data.refQuestionIndex == null || (data.refQuestionIndex is int && data.refQuestionIndex >= 0 && data.refQuestionIndex <= 99))
+      && (data.refQuestionIndex == null || (data.refQuestionIndex is int && data.refQuestionIndex >= 0 && data.refQuestionIndex <= 257))
       && data.createdAt is timestamp;
     }
 
@@ -244,6 +268,31 @@ service cloud.firestore {
             && incoming().status == 'finished'
             && incoming().finishedAt == request.time
             && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'finishedAt', 'updatedAt'])
+          )
+          ||
+          (
+            existing().status == 'active'
+            && incoming().status == 'active'
+            && incoming().guestUid == existing().guestUid
+            && incoming().participantUids == existing().participantUids
+            && incoming().startedAt == existing().startedAt
+            && incoming().finishedAt == existing().finishedAt
+            && (!('totalPausedMs' in existing()) || !('totalPausedMs' in incoming()) || incoming().totalPausedMs >= existing().totalPausedMs)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'isPaused',
+              'pausedAt',
+              'totalPausedMs',
+              'breakUntil',
+              'breakDurationSec',
+              'scheduledBreakAtMs',
+              'scheduledBreakDurationSec',
+              'timeLimitSec',
+              'highlightedIndices',
+              'lockedMode',
+              'unlockedIndices',
+              'aiPickSummary',
+              'updatedAt'
+            ])
           )
         );
 

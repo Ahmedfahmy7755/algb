@@ -1,4 +1,5 @@
 import {
+  Timestamp,
   doc,
   getDoc,
   serverTimestamp,
@@ -97,6 +98,18 @@ export async function createExamRoom(playerId: string, rawName: string): Promise
     startedAt: null,
     finishedAt: null,
     updatedAt: now,
+    isPaused: false,
+    pausedAt: null,
+    totalPausedMs: 0,
+    breakUntil: null,
+    breakDurationSec: null,
+    scheduledBreakAtMs: null,
+    scheduledBreakDurationSec: null,
+    timeLimitSec: null,
+    highlightedIndices: [],
+    lockedMode: false,
+    unlockedIndices: [],
+    aiPickSummary: null,
   });
 
   batch.set(playerRef, {
@@ -433,6 +446,272 @@ export function timestampToMillis(value: unknown): number | null {
     }
   }
   return null;
+}
+
+export function computeActiveElapsedMs(
+  room: Pick<ExamRoom, 'startedAt' | 'finishedAt' | 'isPaused' | 'pausedAt' | 'totalPausedMs'>,
+  nowMs: number,
+): number {
+  const startMs = timestampToMillis(room.startedAt);
+  if (!startMs) return 0;
+  const finishMs = timestampToMillis(room.finishedAt);
+  const pausedAtMs = room.isPaused ? timestampToMillis(room.pausedAt) : null;
+  const refMs = room.isPaused && pausedAtMs !== null ? pausedAtMs : (finishMs ?? nowMs);
+  const totalPaused = typeof room.totalPausedMs === 'number' && Number.isFinite(room.totalPausedMs)
+    ? Math.max(0, room.totalPausedMs)
+    : 0;
+  return Math.max(0, refMs - startMs - totalPaused);
+}
+
+function getSafeTotalPaused(room: ExamRoom): number {
+  return typeof room.totalPausedMs === 'number' && Number.isFinite(room.totalPausedMs)
+    ? Math.max(0, Math.floor(room.totalPausedMs))
+    : 0;
+}
+
+export async function pauseExamRoom(room: ExamRoom): Promise<void> {
+  if (room.status !== 'active' || room.isPaused) return;
+  try {
+    await updateDoc(doc(db, 'rooms', room.roomId), {
+      isPaused: true,
+      pausedAt: serverTimestamp(),
+      totalPausedMs: getSafeTotalPaused(room),
+      breakUntil: null,
+      breakDurationSec: null,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `rooms/${room.roomId}`);
+  }
+}
+
+export async function startTimedBreak(
+  room: ExamRoom,
+  durationSec: number,
+  clearSchedule = false,
+): Promise<void> {
+  if (room.status !== 'active') return;
+  const safeDuration = Math.max(30, Math.min(3600, Math.round(durationSec)));
+  const alreadyPausedAt = room.isPaused ? timestampToMillis(room.pausedAt) : null;
+  const currentTotalPaused = getSafeTotalPaused(room);
+  const breakUntil = Timestamp.fromMillis(Date.now() + safeDuration * 1000);
+
+  const payload: Record<string, unknown> = {
+    isPaused: true,
+    pausedAt: alreadyPausedAt ? Timestamp.fromMillis(alreadyPausedAt) : serverTimestamp(),
+    totalPausedMs: currentTotalPaused,
+    breakUntil,
+    breakDurationSec: safeDuration,
+    updatedAt: serverTimestamp(),
+  };
+
+  if (clearSchedule) {
+    payload.scheduledBreakAtMs = null;
+    payload.scheduledBreakDurationSec = null;
+  }
+
+  try {
+    await updateDoc(doc(db, 'rooms', room.roomId), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `rooms/${room.roomId}`);
+  }
+}
+
+export async function extendTimedBreak(room: ExamRoom, addSec: number): Promise<void> {
+  if (room.status !== 'active' || !room.isPaused) return;
+  const currentUntil = timestampToMillis(room.breakUntil) ?? Date.now();
+  const baseMs = Math.max(Date.now(), currentUntil);
+  const nextUntilMs = baseMs + Math.max(30, addSec) * 1000;
+  const nextDuration = Math.min(7200, (room.breakDurationSec ?? 0) + Math.max(30, addSec));
+
+  try {
+    await updateDoc(doc(db, 'rooms', room.roomId), {
+      breakUntil: Timestamp.fromMillis(nextUntilMs),
+      breakDurationSec: nextDuration,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `rooms/${room.roomId}`);
+  }
+}
+
+export async function resumeExamRoom(room: ExamRoom): Promise<void> {
+  if (room.status !== 'active' || !room.isPaused) return;
+  const pausedAtMs = timestampToMillis(room.pausedAt);
+  const addedMs = pausedAtMs ? Math.max(0, Math.min(86_400_000, Date.now() - pausedAtMs)) : 0;
+  const nextTotalPaused = getSafeTotalPaused(room) + Math.round(addedMs);
+
+  try {
+    await updateDoc(doc(db, 'rooms', room.roomId), {
+      isPaused: false,
+      pausedAt: null,
+      totalPausedMs: nextTotalPaused,
+      breakUntil: null,
+      breakDurationSec: null,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `rooms/${room.roomId}`);
+  }
+}
+
+export async function setScheduledBreak(
+  room: ExamRoom,
+  atElapsedMs: number | null,
+  durationSec: number | null,
+): Promise<void> {
+  if (room.status !== 'active') return;
+  const payload =
+    atElapsedMs === null || durationSec === null
+      ? {
+          scheduledBreakAtMs: null,
+          scheduledBreakDurationSec: null,
+          updatedAt: serverTimestamp(),
+        }
+      : {
+          scheduledBreakAtMs: Math.max(10_000, Math.round(atElapsedMs)),
+          scheduledBreakDurationSec: Math.max(30, Math.min(3600, Math.round(durationSec))),
+          updatedAt: serverTimestamp(),
+        };
+
+  try {
+    await updateDoc(doc(db, 'rooms', room.roomId), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `rooms/${room.roomId}`);
+  }
+}
+
+export async function setRoomTimeLimit(
+  room: ExamRoom,
+  timeLimitSec: number | null,
+): Promise<void> {
+  if (room.status !== 'active') return;
+  const safeLimit =
+    timeLimitSec === null
+      ? null
+      : Math.max(60, Math.min(21600, Math.round(timeLimitSec)));
+  try {
+    await updateDoc(doc(db, 'rooms', room.roomId), {
+      timeLimitSec: safeLimit,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `rooms/${room.roomId}`);
+  }
+}
+
+function normalizeIndices(indices: number[]): number[] {
+  const unique = new Set<number>();
+  for (const idx of indices) {
+    if (typeof idx === 'number' && Number.isInteger(idx) && idx >= 0 && idx < TOTAL_QUESTIONS) {
+      unique.add(idx);
+    }
+  }
+  return Array.from(unique).sort((a, b) => a - b);
+}
+
+export async function toggleHighlightQuestion(
+  room: ExamRoom,
+  questionIndex: number,
+): Promise<void> {
+  if (room.status !== 'active') return;
+  const current = normalizeIndices(room.highlightedIndices ?? []);
+  const next = current.includes(questionIndex)
+    ? current.filter((i) => i !== questionIndex)
+    : normalizeIndices([...current, questionIndex]);
+  try {
+    await updateDoc(doc(db, 'rooms', room.roomId), {
+      highlightedIndices: next,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `rooms/${room.roomId}`);
+  }
+}
+
+export async function setRoomHighlightedIndices(
+  room: ExamRoom,
+  indices: number[],
+): Promise<void> {
+  if (room.status !== 'active') return;
+  try {
+    await updateDoc(doc(db, 'rooms', room.roomId), {
+      highlightedIndices: normalizeIndices(indices),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `rooms/${room.roomId}`);
+  }
+}
+
+export async function applyRoomQuestionLock(
+  room: ExamRoom,
+  unlockedIndices: number[],
+  options?: { summary?: string | null; alsoHighlight?: boolean },
+): Promise<void> {
+  if (room.status !== 'active') return;
+  const safeUnlocked = normalizeIndices(unlockedIndices);
+  if (safeUnlocked.length === 0) return;
+
+  const payload: Record<string, unknown> = {
+    lockedMode: true,
+    unlockedIndices: safeUnlocked,
+    aiPickSummary: options?.summary ? options.summary.trim().slice(0, 220) : null,
+    updatedAt: serverTimestamp(),
+  };
+
+  if (options?.alsoHighlight) {
+    payload.highlightedIndices = safeUnlocked;
+  }
+
+  try {
+    await updateDoc(doc(db, 'rooms', room.roomId), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `rooms/${room.roomId}`);
+  }
+}
+
+export async function clearRoomQuestionLock(room: ExamRoom): Promise<void> {
+  if (room.status !== 'active') return;
+  try {
+    await updateDoc(doc(db, 'rooms', room.roomId), {
+      lockedMode: false,
+      unlockedIndices: [],
+      aiPickSummary: null,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `rooms/${room.roomId}`);
+  }
+}
+
+export async function toggleSingleQuestionLock(
+  room: ExamRoom,
+  questionIndex: number,
+): Promise<void> {
+  if (room.status !== 'active') return;
+  const currentUnlocked = room.lockedMode
+    ? normalizeIndices(room.unlockedIndices ?? [])
+    : Array.from({ length: TOTAL_QUESTIONS }, (_, i) => i);
+
+  const nextUnlocked = currentUnlocked.includes(questionIndex)
+    ? currentUnlocked.filter((i) => i !== questionIndex)
+    : normalizeIndices([...currentUnlocked, questionIndex]);
+
+  if (nextUnlocked.length === TOTAL_QUESTIONS) {
+    await clearRoomQuestionLock(room);
+    return;
+  }
+
+  try {
+    await updateDoc(doc(db, 'rooms', room.roomId), {
+      lockedMode: true,
+      unlockedIndices: nextUnlocked,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `rooms/${room.roomId}`);
+  }
 }
 
 export function formatStopwatch(elapsedMs: number): string {

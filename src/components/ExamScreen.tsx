@@ -2,17 +2,28 @@ import { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
+  Bookmark,
   Check,
   CheckCircle2,
   Copy,
   Flag,
   Grid3X3,
+  Lock,
   MessageSquare,
   SkipForward,
+  SlidersHorizontal,
+  Sparkles,
+  Unlock,
   XCircle,
 } from 'lucide-react';
-import { MCQ_COUNT, QUESTIONS, TF_COUNT } from '../data/questions';
-import { computeScoreMetrics, getInitials } from '../lib/examService';
+import { LESSONS, QUESTIONS } from '../data/questions';
+import { AiTurn } from '../lib/aiTutorClient';
+import {
+  computeActiveElapsedMs,
+  computeScoreMetrics,
+  getInitials,
+  timestampToMillis,
+} from '../lib/examService';
 import {
   ChatMessage,
   ExamRoom,
@@ -21,8 +32,10 @@ import {
   PlayerProfile,
   TOTAL_QUESTIONS,
 } from '../types/exam';
+import { HostTimeControlModal } from './HostTimeControlModal';
 import { MathText } from './MathText';
 import { PlayerSideRail, RailTab } from './PlayerSideRail';
+import { RestBreakOverlay } from './RestBreakOverlay';
 import { Stopwatch } from './Stopwatch';
 
 interface ExamScreenProps {
@@ -39,6 +52,20 @@ interface ExamScreenProps {
   onSendMessage: (text: string, kind?: MessageKind, refQuestionIndex?: number | null) => Promise<void>;
   onNavigate: (nextIndex: number) => void;
   onFinishExam: (endForBoth: boolean) => Promise<void>;
+  onPauseExam: () => Promise<void>;
+  onResumeExam: () => Promise<void>;
+  onStartBreak: (durationSec: number, clearSchedule?: boolean) => Promise<void>;
+  onExtendBreak: (addSec: number) => Promise<void>;
+  onScheduleBreak: (atElapsedMs: number | null, durationSec: number | null) => Promise<void>;
+  onSetTimeLimit: (timeLimitSec: number | null) => Promise<void>;
+  onToggleHighlight: (questionIndex: number) => Promise<void>;
+  onSetHighlights: (indices: number[]) => Promise<void>;
+  onApplyLock: (
+    unlockedIndices: number[],
+    options?: { summary?: string | null; alsoHighlight?: boolean },
+  ) => Promise<void>;
+  onClearLock: () => Promise<void>;
+  onToggleSingleLock: (questionIndex: number) => Promise<void>;
 }
 
 const OPTION_LETTERS = ['A', 'B', 'C', 'D'];
@@ -57,14 +84,77 @@ export function ExamScreen({
   onSendMessage,
   onNavigate,
   onFinishExam,
+  onPauseExam,
+  onResumeExam,
+  onStartBreak,
+  onExtendBreak,
+  onScheduleBreak,
+  onSetTimeLimit,
+  onToggleHighlight,
+  onSetHighlights,
+  onApplyLock,
+  onClearLock,
+  onToggleSingleLock,
 }: ExamScreenProps) {
   const [desktopTab, setDesktopTab] = useState<RailTab>('progress');
   const [mobileSheet, setMobileSheet] = useState<RailTab | null>(null);
   const [showFinishModal, setShowFinishModal] = useState(false);
+  const [showTimeModal, setShowTimeModal] = useState(false);
+  const [aiThreads, setAiThreads] = useState<Record<string, AiTurn[]>>({});
   const [copiedCode, setCopiedCode] = useState(false);
   const [lastSeenMsgCount, setLastSeenMsgCount] = useState(messages.length);
   const [toastMsg, setToastMsg] = useState<ChatMessage | null>(null);
   const prevMsgLengthRef = useRef(messages.length);
+  const autoBreakTriggeredRef = useRef<number | null>(null);
+  const autoResumeTriggeredRef = useRef<number | null>(null);
+
+  const isHost = room.hostUid === currentUserUid;
+  const hostPlayer = players.find((p) => p.uid === room.hostUid) ?? null;
+
+  const handleUpdateAiThread = (questionId: string, nextTurns: AiTurn[]) => {
+    setAiThreads((prev) => ({ ...prev, [questionId]: nextTurns }));
+  };
+
+  // Host-only scheduler: trigger scheduled rest at target active elapsed time & auto-resume when timed rest finishes
+  useEffect(() => {
+    if (!isHost || room.status !== 'active') return;
+
+    const id = window.setInterval(() => {
+      const nowMs = Date.now();
+
+      if (room.isPaused) {
+        const breakUntilMs = timestampToMillis(room.breakUntil);
+        if (
+          breakUntilMs !== null &&
+          nowMs >= breakUntilMs &&
+          autoResumeTriggeredRef.current !== breakUntilMs
+        ) {
+          autoResumeTriggeredRef.current = breakUntilMs;
+          void onResumeExam();
+        }
+        return;
+      }
+
+      if (
+        typeof room.scheduledBreakAtMs === 'number' &&
+        typeof room.scheduledBreakDurationSec === 'number' &&
+        autoBreakTriggeredRef.current !== room.scheduledBreakAtMs
+      ) {
+        const elapsed = computeActiveElapsedMs(room, nowMs);
+        if (elapsed >= room.scheduledBreakAtMs) {
+          autoBreakTriggeredRef.current = room.scheduledBreakAtMs;
+          void onStartBreak(room.scheduledBreakDurationSec, true);
+        }
+      }
+    }, 1000);
+
+    return () => window.clearInterval(id);
+  }, [
+    isHost,
+    onResumeExam,
+    onStartBreak,
+    room,
+  ]);
 
   const isChatOpen =
     (typeof window !== 'undefined' && window.innerWidth >= 1024 && desktopTab === 'chat') ||
@@ -97,6 +187,14 @@ export function ExamScreen({
     }
   };
 
+  const openAi = () => {
+    if (window.innerWidth >= 1024) {
+      setDesktopTab('ai');
+    } else {
+      setMobileSheet('ai');
+    }
+  };
+
   const handleDesktopTabChange = (tab: RailTab) => {
     setDesktopTab(tab);
     if (tab === 'chat') {
@@ -124,9 +222,28 @@ export function ExamScreen({
   const myMetrics = computeScoreMetrics(me);
   const oppMetrics = computeScoreMetrics(opponent);
 
+  const highlightedIndices = room.highlightedIndices ?? [];
+  const lockedMode = Boolean(room.lockedMode);
+  const unlockedIndices = room.unlockedIndices ?? [];
+  const isHighlighted = highlightedIndices.includes(currentIndex);
+  const isLocked = lockedMode && !unlockedIndices.includes(currentIndex);
+
+  const lessonMeta = LESSONS.find((l) => l.id === question.lessonId) ?? LESSONS[0];
+  const offsetInLesson = currentIndex - lessonMeta.startIndex;
+  const partLabel =
+    question.type === 'mcq'
+      ? `MCQ ${offsetInLesson + 1}/${lessonMeta.mcqCount}`
+      : `T/F ${offsetInLesson - lessonMeta.mcqCount + 1}/${lessonMeta.tfCount}`;
+
+  const jumpToNextUnlocked = () => {
+    if (!lockedMode || unlockedIndices.length === 0) return;
+    const next = unlockedIndices.find((idx) => idx > currentIndex) ?? unlockedIndices[0];
+    if (typeof next === 'number') onNavigate(next);
+  };
+
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (showFinishModal || mobileSheet) return;
+      if (showFinishModal || showTimeModal || mobileSheet || room.isPaused) return;
       const target = e.target as HTMLElement | null;
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
 
@@ -134,9 +251,9 @@ export function ExamScreen({
         onNavigate(currentIndex + 1);
       } else if (e.key === 'ArrowLeft' && currentIndex > 0) {
         onNavigate(currentIndex - 1);
-      } else if (e.key.toLowerCase() === 's' && !isAnswered && !submitting) {
+      } else if (e.key.toLowerCase() === 's' && !isAnswered && !isLocked && !submitting) {
         void onSkipQuestion(currentIndex);
-      } else if (!isAnswered && !submitting) {
+      } else if (!isAnswered && !isLocked && !submitting) {
         if (question.type === 'mcq') {
           const idx = ['1', '2', '3', '4'].indexOf(e.key);
           if (idx !== -1) void onSelectOption(currentIndex, idx);
@@ -154,12 +271,15 @@ export function ExamScreen({
   }, [
     currentIndex,
     isAnswered,
+    isLocked,
     mobileSheet,
     onNavigate,
     onSelectOption,
     onSkipQuestion,
     question.type,
+    room.isPaused,
     showFinishModal,
+    showTimeModal,
     submitting,
   ]);
 
@@ -176,10 +296,7 @@ export function ExamScreen({
   const formatOptionLabel = (optionIndex: number) =>
     question.type === 'mcq' ? OPTION_LETTERS[optionIndex] : question.options[optionIndex];
 
-  const sectionLabel =
-    question.type === 'mcq'
-      ? `MCQ ${currentIndex + 1} / ${MCQ_COUNT}`
-      : `True/False ${currentIndex - MCQ_COUNT + 1} / ${TF_COUNT}`;
+  const sectionLabel = `L${lessonMeta.id} · ${lessonMeta.shortTitle} · ${partLabel}`;
 
   const overallProgressPct = Math.round(((currentIndex + 1) / TOTAL_QUESTIONS) * 100);
 
@@ -201,7 +318,38 @@ export function ExamScreen({
           {room.roomId}
         </button>
 
-        <Stopwatch startedAt={room.startedAt} finishedAt={room.finishedAt} />
+        {isHost ? (
+          <button
+            type="button"
+            onClick={() => setShowTimeModal(true)}
+            className="win-control min-h-[32px] px-2.5 inline-flex items-center gap-2 border border-neutral-300 bg-white hover:border-black cursor-pointer"
+            title="Host time & rest controls"
+            aria-label="Open host time controls"
+          >
+            <Stopwatch
+              startedAt={room.startedAt}
+              finishedAt={room.finishedAt}
+              isPaused={room.isPaused}
+              pausedAt={room.pausedAt}
+              totalPausedMs={room.totalPausedMs}
+              timeLimitSec={room.timeLimitSec}
+              scheduledBreakAtMs={room.scheduledBreakAtMs}
+              breakUntil={room.breakUntil}
+            />
+            <SlidersHorizontal className="h-3.5 w-3.5 text-neutral-600 shrink-0" strokeWidth={1.75} />
+          </button>
+        ) : (
+          <Stopwatch
+            startedAt={room.startedAt}
+            finishedAt={room.finishedAt}
+            isPaused={room.isPaused}
+            pausedAt={room.pausedAt}
+            totalPausedMs={room.totalPausedMs}
+            timeLimitSec={room.timeLimitSec}
+            scheduledBreakAtMs={room.scheduledBreakAtMs}
+            breakUntil={room.breakUntil}
+          />
+        )}
 
         <button
           type="button"
@@ -265,17 +413,80 @@ export function ExamScreen({
             </div>
 
             <div className="p-5 sm:p-8">
-              {currentIndex === MCQ_COUNT && (
-                <p className="mb-3 text-xs font-medium text-neutral-600">
-                  Part 2 · True / False
-                </p>
-              )}
+              {/* Calm Top Status & Host Controls Row */}
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2 text-xs text-neutral-600">
+                  <span className="font-medium text-neutral-800">{lessonMeta.title}</span>
+                  {isHighlighted && (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[4px] bg-black text-white text-[10px] font-semibold">
+                      <Bookmark className="h-2.5 w-2.5 fill-white" strokeWidth={2} />
+                      Highlighted
+                    </span>
+                  )}
+                  {isSkipped && (
+                    <span className="inline-flex items-center gap-1 text-neutral-600">
+                      <SkipForward className="h-3.5 w-3.5" strokeWidth={1.75} />
+                      Skipped
+                    </span>
+                  )}
+                </div>
 
-              {isSkipped && (
-                <p className="mb-3 inline-flex items-center gap-1.5 text-xs text-neutral-600">
-                  <SkipForward className="h-3.5 w-3.5" strokeWidth={1.75} />
-                  Skipped earlier
-                </p>
+                {isHost && (
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => void onToggleHighlight(currentIndex)}
+                      className={`win-control min-h-[30px] px-2 inline-flex items-center gap-1 border text-[11px] font-medium cursor-pointer ${
+                        isHighlighted
+                          ? 'bg-black border-black text-white'
+                          : 'bg-neutral-50 border-neutral-300 text-neutral-700 hover:border-black hover:text-black'
+                      }`}
+                      title={isHighlighted ? 'Remove highlight' : 'Highlight for both players'}
+                    >
+                      <Bookmark
+                        className={`h-3 w-3 ${isHighlighted ? 'fill-white' : ''}`}
+                        strokeWidth={1.75}
+                      />
+                      <span className="hidden sm:inline">{isHighlighted ? 'Flagged' : 'Highlight'}</span>
+                    </button>
+
+                    {lockedMode && (
+                      <button
+                        type="button"
+                        onClick={() => void onToggleSingleLock(currentIndex)}
+                        className={`win-control min-h-[30px] px-2 inline-flex items-center gap-1 border text-[11px] font-medium cursor-pointer ${
+                          isLocked
+                            ? 'bg-white border-black text-black'
+                            : 'bg-neutral-50 border-neutral-300 text-neutral-700 hover:border-black'
+                        }`}
+                        title={isLocked ? 'Unlock this question' : 'Lock this question'}
+                      >
+                        {isLocked ? (
+                          <Unlock className="h-3 w-3" strokeWidth={1.75} />
+                        ) : (
+                          <Lock className="h-3 w-3" strokeWidth={1.75} />
+                        )}
+                        <span className="hidden sm:inline">{isLocked ? 'Unlock' : 'Lock'}</span>
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {isLocked && (
+                <div className="mb-4 rounded-[6px] border border-black bg-neutral-100 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-black">
+                  <span className="inline-flex items-center gap-1.5 font-medium">
+                    <Lock className="h-3.5 w-3.5 shrink-0" strokeWidth={2} />
+                    Locked by host — focusing on {unlockedIndices.length} selected questions.
+                  </span>
+                  <button
+                    type="button"
+                    onClick={jumpToNextUnlocked}
+                    className="win-control px-2.5 py-1 bg-black text-white text-[11px] font-semibold cursor-pointer hover:bg-neutral-800"
+                  >
+                    Next open
+                  </button>
+                </div>
               )}
 
               <h1 className="text-[17px] sm:text-xl font-medium text-black leading-[1.65] text-balance">
@@ -315,11 +526,11 @@ export function ExamScreen({
                     <button
                       key={optIdx}
                       type="button"
-                      disabled={isAnswered || submitting}
+                      disabled={isAnswered || isLocked || submitting}
                       onClick={() => void onSelectOption(currentIndex, optIdx)}
                       className={`win-control w-full min-h-[54px] px-4 py-3 border text-left flex items-center justify-between gap-3 ${
-                        isAnswered
-                          ? 'cursor-default'
+                        isAnswered || isLocked
+                          ? 'cursor-default opacity-75'
                           : 'cursor-pointer active:scale-[0.99]'
                       } ${stateClass}`}
                     >
@@ -405,16 +616,29 @@ export function ExamScreen({
                 </div>
               )}
 
-              {/* Subtle Hint Only When Partner Already Acted */}
-              {!isAnswered &&
-                opponent &&
-                (opponentAnswer?.status === 'answered' || opponentAnswer?.status === 'skipped') && (
-                  <p className="mt-5 pt-4 border-t border-neutral-100 text-xs text-neutral-500">
-                    {opponentAnswer.status === 'answered'
+              {/* Subtle Action Row: Partner Status + Quick AI Hint */}
+              <div className="mt-5 pt-4 border-t border-neutral-100 flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs text-neutral-500">
+                  {!isAnswered &&
+                  opponent &&
+                  (opponentAnswer?.status === 'answered' || opponentAnswer?.status === 'skipped')
+                    ? opponentAnswer.status === 'answered'
                       ? `${opponent.name} answered — pick to reveal both.`
-                      : `${opponent.name} skipped this question.`}
-                  </p>
-                )}
+                      : `${opponent.name} skipped this question.`
+                    : isHost
+                      ? 'You are host'
+                      : ''}
+                </span>
+
+                <button
+                  type="button"
+                  onClick={openAi}
+                  className="win-control min-h-[32px] px-2.5 inline-flex items-center gap-1.5 border border-neutral-300 bg-neutral-50 hover:border-black hover:bg-white text-xs font-medium text-black cursor-pointer ml-auto"
+                >
+                  <Sparkles className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  {isAnswered ? 'Ask AI' : 'Hint / AI'}
+                </button>
+              </div>
             </div>
           </article>
 
@@ -476,6 +700,11 @@ export function ExamScreen({
             currentIndex={currentIndex}
             messages={messages}
             unreadCount={unreadCount}
+            highlightedIndices={highlightedIndices}
+            lockedMode={lockedMode}
+            unlockedIndices={unlockedIndices}
+            aiThreads={aiThreads}
+            onUpdateAiThread={handleUpdateAiThread}
             activeTab={desktopTab}
             onTabChange={handleDesktopTabChange}
             onSendMessage={onSendMessage}
@@ -509,10 +738,10 @@ export function ExamScreen({
           type="button"
           disabled={currentIndex === 0}
           onClick={() => onNavigate(currentIndex - 1)}
-          className="win-control min-h-[46px] min-w-[46px] flex items-center justify-center border border-neutral-300 bg-white text-black disabled:opacity-35 cursor-pointer shrink-0"
+          className="win-control min-h-[44px] min-w-[42px] flex items-center justify-center border border-neutral-300 bg-white text-black disabled:opacity-35 cursor-pointer shrink-0"
           aria-label="Previous question"
         >
-          <ArrowLeft className="h-5 w-5" strokeWidth={1.75} />
+          <ArrowLeft className="h-4 w-4" strokeWidth={1.75} />
         </button>
 
         {!isAnswered && (
@@ -520,9 +749,9 @@ export function ExamScreen({
             type="button"
             disabled={submitting}
             onClick={() => void onSkipQuestion(currentIndex)}
-            className="win-control min-h-[46px] px-3.5 inline-flex items-center justify-center gap-1 border border-neutral-300 bg-white text-xs font-medium text-black disabled:opacity-45 cursor-pointer shrink-0"
+            className="win-control min-h-[44px] px-2.5 inline-flex items-center justify-center gap-1 border border-neutral-300 bg-white text-xs font-medium text-black disabled:opacity-45 cursor-pointer shrink-0"
           >
-            <SkipForward className="h-4 w-4" strokeWidth={1.75} />
+            <SkipForward className="h-3.5 w-3.5" strokeWidth={1.75} />
             Skip
           </button>
         )}
@@ -531,7 +760,7 @@ export function ExamScreen({
           <button
             type="button"
             onClick={() => onNavigate(currentIndex + 1)}
-            className="win-control flex-1 min-h-[46px] px-4 inline-flex items-center justify-center gap-1.5 bg-black text-white text-sm font-semibold active:scale-[0.99] cursor-pointer"
+            className="win-control flex-1 min-h-[44px] px-3 inline-flex items-center justify-center gap-1 bg-black text-white text-sm font-semibold active:scale-[0.99] cursor-pointer"
           >
             Next
             <ArrowRight className="h-4 w-4" strokeWidth={1.75} />
@@ -540,7 +769,7 @@ export function ExamScreen({
           <button
             type="button"
             onClick={() => setShowFinishModal(true)}
-            className="win-control flex-1 min-h-[46px] px-4 inline-flex items-center justify-center gap-1.5 bg-black text-white text-sm font-semibold cursor-pointer"
+            className="win-control flex-1 min-h-[44px] px-3 inline-flex items-center justify-center gap-1 bg-black text-white text-sm font-semibold cursor-pointer"
           >
             <Flag className="h-4 w-4" strokeWidth={1.75} />
             Finish
@@ -549,13 +778,22 @@ export function ExamScreen({
 
         <button
           type="button"
+          onClick={() => handleMobileTabChange('ai')}
+          className="win-control min-h-[44px] min-w-[42px] flex items-center justify-center border border-neutral-300 bg-white text-black cursor-pointer shrink-0"
+          aria-label="Open AI tutor"
+        >
+          <Sparkles className="h-4 w-4" strokeWidth={1.75} />
+        </button>
+
+        <button
+          type="button"
           onClick={() => handleMobileTabChange('chat')}
-          className="win-control relative min-h-[46px] min-w-[46px] flex items-center justify-center border border-neutral-300 bg-white text-black cursor-pointer shrink-0"
+          className="win-control relative min-h-[44px] min-w-[42px] flex items-center justify-center border border-neutral-300 bg-white text-black cursor-pointer shrink-0"
           aria-label="Open chat"
         >
-          <MessageSquare className="h-5 w-5" strokeWidth={1.75} />
+          <MessageSquare className="h-4 w-4" strokeWidth={1.75} />
           {unreadCount > 0 && (
-            <span className="absolute -top-1 -right-1 min-w-[17px] h-[17px] px-1 rounded-[4px] bg-black text-white font-mono text-[10px] font-semibold flex items-center justify-center">
+            <span className="absolute -top-1 -right-1 min-w-[16px] h-[16px] px-1 rounded-[4px] bg-black text-white font-mono text-[10px] font-semibold flex items-center justify-center">
               {unreadCount > 9 ? '9+' : unreadCount}
             </span>
           )}
@@ -564,24 +802,26 @@ export function ExamScreen({
         <button
           type="button"
           onClick={() => handleMobileTabChange('map')}
-          className="win-control min-h-[46px] min-w-[46px] flex items-center justify-center border border-neutral-300 bg-white text-black cursor-pointer shrink-0"
+          className="win-control min-h-[44px] min-w-[42px] flex items-center justify-center border border-neutral-300 bg-white text-black cursor-pointer shrink-0"
           aria-label="Open question map"
         >
-          <Grid3X3 className="h-5 w-5" strokeWidth={1.75} />
+          <Grid3X3 className="h-4 w-4" strokeWidth={1.75} />
         </button>
       </nav>
 
-      {/* Mobile Slide-Up Sheet */}
+      {/* Mobile Slide-Up Sheet (also opens on desktop during a rest break for Chat / AI access) */}
       {mobileSheet && (
         <div
-          className="lg:hidden fixed inset-0 z-50 bg-black/40 backdrop-blur-[2px] flex items-end"
+          className={`${
+            room.isPaused ? '' : 'lg:hidden'
+          } fixed inset-0 z-50 bg-black/40 backdrop-blur-[2px] flex items-end lg:items-center lg:justify-center lg:p-6`}
           onClick={() => setMobileSheet(null)}
         >
           <div
-            className="w-full h-[82dvh] rounded-t-[10px] border-t border-neutral-300 bg-white overflow-hidden flex flex-col animate-sheet-up pb-safe"
+            className="w-full lg:max-w-lg h-[82dvh] lg:h-[640px] rounded-t-[10px] lg:rounded-[8px] border-t lg:border border-neutral-300 bg-white overflow-hidden flex flex-col animate-sheet-up lg:animate-soft-reveal pb-safe lg:pb-0"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="w-10 h-1 bg-neutral-300 rounded-full mx-auto my-2 shrink-0" />
+            <div className="lg:hidden w-10 h-1 bg-neutral-300 rounded-full mx-auto my-2 shrink-0" />
             <div className="flex-1 min-h-0">
               <PlayerSideRail
                 currentUserUid={currentUserUid}
@@ -591,6 +831,11 @@ export function ExamScreen({
                 currentIndex={currentIndex}
                 messages={messages}
                 unreadCount={unreadCount}
+                highlightedIndices={highlightedIndices}
+                lockedMode={lockedMode}
+                unlockedIndices={unlockedIndices}
+                aiThreads={aiThreads}
+                onUpdateAiThread={handleUpdateAiThread}
                 activeTab={mobileSheet}
                 onTabChange={handleMobileTabChange}
                 onSendMessage={onSendMessage}
@@ -602,6 +847,36 @@ export function ExamScreen({
             </div>
           </div>
         </div>
+      )}
+
+      {/* Synchronized Rest / Pause Overlay (allows Chat & AI drawer on top!) */}
+      {room.isPaused && !mobileSheet && (
+        <RestBreakOverlay
+          room={room}
+          isHost={isHost}
+          hostName={hostPlayer?.name ?? 'Host'}
+          onResume={onResumeExam}
+          onExtendBreak={onExtendBreak}
+          onOpenChat={() => handleMobileTabChange('chat')}
+          onOpenAi={() => handleMobileTabChange('ai')}
+        />
+      )}
+
+      {/* Host Controls Modal (Time | Lessons | AI Pick) */}
+      {isHost && showTimeModal && (
+        <HostTimeControlModal
+          room={room}
+          onClose={() => setShowTimeModal(false)}
+          onPause={onPauseExam}
+          onResume={onResumeExam}
+          onStartBreak={(sec) => onStartBreak(sec, false)}
+          onScheduleBreak={onScheduleBreak}
+          onSetTimeLimit={onSetTimeLimit}
+          onSetHighlights={onSetHighlights}
+          onApplyLock={onApplyLock}
+          onClearLock={onClearLock}
+          onJumpToQuestion={onNavigate}
+        />
       )}
 
       {/* Finish Dialog */}

@@ -1,16 +1,17 @@
 import { useMemo, useState } from 'react';
 import {
-  Atom,
   CheckCircle2,
   Flame,
   MessageSquare,
   RotateCcw,
+  Sigma,
   SkipForward,
   Trophy,
   XCircle,
 } from 'lucide-react';
 import { QUESTIONS } from '../data/questions';
 import {
+  computeActiveElapsedMs,
   computeHeadToHead,
   computeScoreMetrics,
   computeStreaks,
@@ -84,7 +85,7 @@ export function LeaderboardScreen({
 
   const startMs = timestampToMillis(room.startedAt);
   const endMs = timestampToMillis(room.finishedAt) ?? Date.now();
-  const elapsedLabel = startMs ? formatStopwatch(Math.max(0, endMs - startMs)) : '—';
+  const elapsedLabel = startMs ? formatStopwatch(computeActiveElapsedMs(room, endMs)) : '—';
 
   const me = players.find((p) => p.uid === currentUserUid) ?? players[0] ?? null;
   const opp = players.find((p) => p.uid !== me?.uid) ?? null;
@@ -130,10 +131,10 @@ export function LeaderboardScreen({
       <header className="sticky top-0 z-30 h-12 sm:h-14 win-mica border-b border-neutral-200 px-4 sm:px-6 flex items-center justify-between gap-3 pt-safe">
         <div className="flex items-center gap-2.5 min-w-0">
           <span className="h-7 w-7 rounded-[5px] bg-black text-white flex items-center justify-center shrink-0">
-            <Atom className="h-4 w-4" strokeWidth={1.75} />
+            <Sigma className="h-4 w-4" strokeWidth={1.75} />
           </span>
           <span className="text-sm sm:text-base font-semibold tracking-tight text-black whitespace-nowrap truncate">
-            Nuclear Chemistry
+            Calculus Exam
           </span>
         </div>
 
@@ -379,9 +380,9 @@ export function LeaderboardScreen({
                         Q{q.index + 1}
                       </span>
                       <span aria-hidden="true">·</span>
-                      <span>{q.type === 'mcq' ? 'MCQ' : 'True/False'}</span>
+                      <span>L{q.lessonId} {q.lessonTitle}</span>
                       <span aria-hidden="true">·</span>
-                      <span>{q.setLabel}</span>
+                      <span>{q.type === 'mcq' ? 'MCQ' : 'True/False'}</span>
                     </div>
 
                     <p className="mt-2 text-sm sm:text-[15px] font-medium text-black leading-relaxed">

@@ -1,10 +1,23 @@
 export type QuestionType = 'mcq' | 'tf';
 
+export interface LessonMeta {
+  id: number;
+  title: string;
+  shortTitle: string;
+  startIndex: number;
+  endIndex: number;
+  totalCount: number;
+  mcqCount: number;
+  tfCount: number;
+}
+
 export interface Question {
-  index: number; // 0..195 (0..119 MCQs, 120..195 True/False)
+  index: number; // 0..257 ordered by Lesson 1..7 (MCQs then T/F per lesson)
   id: string; // matches ^[a-zA-Z0-9_\-]+$
   type: QuestionType;
-  setLabel: string; // e.g. "Set 1"
+  lessonId: number; // 1..7
+  lessonTitle: string;
+  setLabel: string; // e.g. "Batch 2 · Page 4"
   sourceNumber: string; // e.g. "MCQ 3" or "#18"
   prompt: string; // text with $...$ inline LaTeX math
   options: string[]; // 4 options for MCQ, ["True", "False"] for T/F
@@ -27,6 +40,20 @@ export interface ExamRoom {
   startedAt: unknown | null;
   finishedAt: unknown | null;
   updatedAt: unknown;
+  // Host time & rest controls (optional on legacy rooms)
+  isPaused?: boolean;
+  pausedAt?: unknown | null;
+  totalPausedMs?: number;
+  breakUntil?: unknown | null;
+  breakDurationSec?: number | null;
+  scheduledBreakAtMs?: number | null;
+  scheduledBreakDurationSec?: number | null;
+  timeLimitSec?: number | null;
+  // Host highlight & focus-lock controls
+  highlightedIndices?: number[];
+  lockedMode?: boolean;
+  unlockedIndices?: number[];
+  aiPickSummary?: string | null;
 }
 
 export interface PlayerProfile {
@@ -67,7 +94,7 @@ export interface ChatMessage {
 }
 
 // Validation constants mirrored verbatim from firebase-blueprint.json
-export const TOTAL_QUESTIONS = 100;
+export const TOTAL_QUESTIONS = 258;
 export const ROOM_CODE_REGEX = /^[A-Z0-9]{6}$/;
 export const VALID_ID_REGEX = /^[a-zA-Z0-9_-]+$/;
 export const PLAYER_NAME_MAX_LENGTH = 40;

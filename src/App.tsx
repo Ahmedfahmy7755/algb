@@ -6,14 +6,25 @@ import { LeaderboardScreen } from './components/LeaderboardScreen';
 import { LobbyScreen } from './components/LobbyScreen';
 import { QUESTIONS } from './data/questions';
 import {
+  applyRoomQuestionLock,
+  clearRoomQuestionLock,
   createExamRoom,
+  extendTimedBreak,
   finishExamForPlayer,
   joinExamRoom,
   normalizeRoomCode,
+  pauseExamRoom,
+  resumeExamRoom,
   sanitizeDisplayName,
   sendChatMessage,
+  setRoomHighlightedIndices,
+  setRoomTimeLimit,
+  setScheduledBreak,
   skipCurrentQuestion,
+  startTimedBreak,
   submitQuestionAnswer,
+  toggleHighlightQuestion,
+  toggleSingleQuestionLock,
   updatePlayerIndex,
 } from './lib/examService';
 import { db, getOrCreatePlayerId, handleFirestoreError } from './lib/firebase';
@@ -27,8 +38,8 @@ import {
   TOTAL_QUESTIONS,
 } from './types/exam';
 
-const PLAYER_NAME_KEY = 'nuclear_chem_player_name';
-const ROOM_ID_KEY = 'nuclear_chem_room_id';
+const PLAYER_NAME_KEY = 'calculus_player_name';
+const ROOM_ID_KEY = 'calculus_lessons_room_id';
 
 function readUrlRoomCode(): string {
   const params = new URLSearchParams(window.location.search);
@@ -160,7 +171,7 @@ function AppContent() {
     }
 
     const path = `rooms/${activeRoomId}/answers`;
-    const answersQuery = query(collection(db, 'rooms', activeRoomId, 'answers'), limit(250));
+    const answersQuery = query(collection(db, 'rooms', activeRoomId, 'answers'), limit(600));
     const unsubscribe = onSnapshot(
       answersQuery,
       (snapshot) => {
@@ -368,6 +379,88 @@ function AppContent() {
     }
   };
 
+  const handlePauseExam = useCallback(async () => {
+    if (!room || room.hostUid !== playerId) return;
+    await pauseExamRoom(room);
+  }, [playerId, room]);
+
+  const handleResumeExam = useCallback(async () => {
+    if (!room || room.hostUid !== playerId) return;
+    await resumeExamRoom(room);
+  }, [playerId, room]);
+
+  const handleStartBreak = useCallback(
+    async (durationSec: number, clearSchedule = false) => {
+      if (!room || room.hostUid !== playerId) return;
+      await startTimedBreak(room, durationSec, clearSchedule);
+    },
+    [playerId, room],
+  );
+
+  const handleExtendBreak = useCallback(
+    async (addSec: number) => {
+      if (!room || room.hostUid !== playerId) return;
+      await extendTimedBreak(room, addSec);
+    },
+    [playerId, room],
+  );
+
+  const handleScheduleBreak = useCallback(
+    async (atElapsedMs: number | null, durationSec: number | null) => {
+      if (!room || room.hostUid !== playerId) return;
+      await setScheduledBreak(room, atElapsedMs, durationSec);
+    },
+    [playerId, room],
+  );
+
+  const handleSetTimeLimit = useCallback(
+    async (timeLimitSec: number | null) => {
+      if (!room || room.hostUid !== playerId) return;
+      await setRoomTimeLimit(room, timeLimitSec);
+    },
+    [playerId, room],
+  );
+
+  const handleToggleHighlight = useCallback(
+    async (questionIndex: number) => {
+      if (!room || room.hostUid !== playerId) return;
+      await toggleHighlightQuestion(room, questionIndex);
+    },
+    [playerId, room],
+  );
+
+  const handleSetHighlights = useCallback(
+    async (indices: number[]) => {
+      if (!room || room.hostUid !== playerId) return;
+      await setRoomHighlightedIndices(room, indices);
+    },
+    [playerId, room],
+  );
+
+  const handleApplyLock = useCallback(
+    async (
+      unlockedIndices: number[],
+      options?: { summary?: string | null; alsoHighlight?: boolean },
+    ) => {
+      if (!room || room.hostUid !== playerId) return;
+      await applyRoomQuestionLock(room, unlockedIndices, options);
+    },
+    [playerId, room],
+  );
+
+  const handleClearLock = useCallback(async () => {
+    if (!room || room.hostUid !== playerId) return;
+    await clearRoomQuestionLock(room);
+  }, [playerId, room]);
+
+  const handleToggleSingleLock = useCallback(
+    async (questionIndex: number) => {
+      if (!room || room.hostUid !== playerId) return;
+      await toggleSingleQuestionLock(room, questionIndex);
+    },
+    [playerId, room],
+  );
+
   if (!room || !isMember || room.status === 'waiting') {
     return (
       <LobbyScreen
@@ -420,6 +513,17 @@ function AppContent() {
       onSendMessage={handleSendMessage}
       onNavigate={handleNavigate}
       onFinishExam={handleFinishExam}
+      onPauseExam={handlePauseExam}
+      onResumeExam={handleResumeExam}
+      onStartBreak={handleStartBreak}
+      onExtendBreak={handleExtendBreak}
+      onScheduleBreak={handleScheduleBreak}
+      onSetTimeLimit={handleSetTimeLimit}
+      onToggleHighlight={handleToggleHighlight}
+      onSetHighlights={handleSetHighlights}
+      onApplyLock={handleApplyLock}
+      onClearLock={handleClearLock}
+      onToggleSingleLock={handleToggleSingleLock}
     />
   );
 }

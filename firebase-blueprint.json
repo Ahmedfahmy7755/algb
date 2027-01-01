@@ -2,7 +2,7 @@
   "entities": {
     "ExamRoom": {
       "title": "ExamRoom",
-      "description": "Shared two-player nuclear chemistry exam session keyed by a 6-character uppercase room code.",
+      "description": "Shared two-player calculus exam session keyed by a 6-character uppercase room code.",
       "type": "object",
       "properties": {
         "roomId": {
@@ -37,7 +37,7 @@
         },
         "totalQuestions": {
           "type": "integer",
-          "description": "Total number of questions in the exam (100)."
+          "description": "Total number of questions in the exam (258)."
         },
         "createdAt": {
           "type": "string",
@@ -58,6 +58,56 @@
           "type": "string",
           "format": "date-time",
           "description": "Server timestamp of the last room status change."
+        },
+        "isPaused": {
+          "type": "boolean",
+          "description": "Whether the host has paused the exam or started a timed rest break."
+        },
+        "pausedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp when the active pause or break began, or null."
+        },
+        "totalPausedMs": {
+          "type": "integer",
+          "description": "Accumulated paused and rest duration in milliseconds."
+        },
+        "breakUntil": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp when the active timed rest automatically ends, or null."
+        },
+        "breakDurationSec": {
+          "type": "integer",
+          "description": "Duration of the active timed rest in seconds, or null."
+        },
+        "scheduledBreakAtMs": {
+          "type": "integer",
+          "description": "Elapsed active exam time in milliseconds when a scheduled rest starts, or null."
+        },
+        "scheduledBreakDurationSec": {
+          "type": "integer",
+          "description": "Duration of the scheduled rest in seconds, or null."
+        },
+        "timeLimitSec": {
+          "type": "integer",
+          "description": "Optional total active exam countdown limit in seconds, or null for open stopwatch."
+        },
+        "highlightedIndices": {
+          "type": "array",
+          "description": "Question indices highlighted by the host for both players."
+        },
+        "lockedMode": {
+          "type": "boolean",
+          "description": "When true, only unlockedIndices can be answered."
+        },
+        "unlockedIndices": {
+          "type": "array",
+          "description": "Allowed question indices when focus lock is active."
+        },
+        "aiPickSummary": {
+          "type": "string",
+          "description": "Short rationale from the AI question picker for the locked subset."
         }
       },
       "required": [
@@ -95,7 +145,7 @@
         },
         "currentIndex": {
           "type": "integer",
-          "description": "Current question index (0..99)."
+          "description": "Current question index (0..257)."
         },
         "answeredCount": {
           "type": "integer",
@@ -161,7 +211,7 @@
         },
         "questionIndex": {
           "type": "integer",
-          "description": "Zero-based index of the question (0..99)."
+          "description": "Zero-based index of the question (0..257)."
         },
         "questionId": {
           "type": "string",
